@@ -285,8 +285,10 @@
 
   $('copy').onclick = () => navigator.clipboard.writeText(JSON.stringify(Object.values(rows)));
   $('restart').onclick = () => {
-    if (!confirm('Clear every row of this version on this phone and start over?')) return;
-    localStorage.removeItem(KEY);
+    if (!confirm("Clear this page's rows of every version on this phone and start over?")) return;
+    // Every version's rows, not only this one's: old versions' rows would fill the phone's storage.
+    // growbot-13's rows, under the key with no version, stay.
+    Object.keys(localStorage).filter((k) => k.startsWith('growbot-bench:ar-camera:')).forEach((k) => localStorage.removeItem(k));
     location.reload();
   };
 

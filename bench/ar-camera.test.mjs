@@ -136,6 +136,7 @@ test('a run with no motion, no ticks and no eye frames shows each as quiet for t
   assert.equal(s.ticks.longestGap, 25000);
   assert.equal(s.motion.longestGap, 25000);
   assert.equal(s.motion.max, -Infinity);
+  assert.equal(s.ticks.first, 25000, 'with no tick in the window, the first tick reads as the run end');
   assert.deepEqual(s.eye, { frames: 0, startGap: 5000, longestGap: 20000 });
 });
 
@@ -144,7 +145,8 @@ test('each read logs its start from t0 and its step times; a JPEG read stalled w
     ...quiet,
     t0: 1000,
     end: 21000,
-    ticks: [[6010, 40, 1], [7030, 40, 30], [9530, 40, 15], [20960, 40, 25]],
+    // 9490 and 9651 are late but outside 9500's 150 ms, one just before it and one just after.
+    ticks: [[6010, 40, 1], [7030, 40, 30], [9490, 40, 30], [9530, 40, 15], [9651, 40, 30], [20960, 40, 25]],
     motion: [still(7000)],
     jpeg: [[2000, 0.1, 2, 9], [7000, 0.12, 3.04, 20.06], [9500, 0.1, 2, 8], [20900, 0.1, 2, 8]],
     small: [[6250, 0.51, 0.24, null, 91.94], [6500, 0.5, 0.2, 0.04, 50]],
@@ -170,14 +172,14 @@ test('pose changes are logged from t0, and the time with a real pose is kept as 
     end: 21000,
     ticks: [[6010, 40, 1], [7030, 40, 1], [9530, 40, 1], [20960, 40, 1]],
     motion: [still(7000), still(8000)],
-    poses: [[1200, true], [1800, false], [2500, true], [10000, false], [13000, true]],
+    poses: [[1200, true], [1800, false], [2500, true], [10000, false], [13000, true], [21500, false]],
   });
   assert.deepEqual(s.posed, {
-    changes: [[200, true], [800, false], [1500, true], [9000, false], [12000, true]],
+    changes: [[200, true], [800, false], [1500, true], [9000, false], [12000, true], [20500, false]],
     ms: 12000,
     ticks: [[0, 3], [3, 4]],
     motion: [[0, 2], [2, 2]],
-  }, 'a pose gained and lost before the window adds no time');
+  }, 'a pose gained and lost before the window adds no time, and one lost after the run ends counts to the end');
 });
 
 test("the 5-minute run's row fits one write to the server", () => {
@@ -248,6 +250,8 @@ test('what the bench cannot decide goes to Fathom, each gate before the pace ver
     [{ 'covered-no-jpeg': { after: { motionAge: 1000 } } }, /covered-no-jpeg: motion was not back/],
     [{ 'covered-no-small': { ar: { endedAt: 3000 } } }, /covered-no-small: the AR session ended before the run did/],
     [{ 'textured-off': { posed: { changes: [[5001, true]] } } }, /^textured-off: no real pose within 5 s$/],
+    [{ 'textured-off': { posed: { changes: [] } } }, /^textured-off: no real pose within 5 s$/],
+    [{ long: { posed: { changes: [[800, true], [3000, false]], ms: 0, ticks: [], motion: [] } } }, /^long: no real pose in the graded window$/],
     [{ control1: { secs: 75 }, control3: late(30) }, /controls 1, 3, 5 fail lateness.*longer than 75 s/],
     [{ 'stall-light': { stall: { ms: 35, every: 210 } } }, /light stall passed.*above 35 ms/],
     [{ 'stall-heavy': { ticks: { lateness: [...fill(1100, 1), ...fill(110, 60)] } } }, /heavy stall passed motion$/],

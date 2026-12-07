@@ -110,8 +110,13 @@ whether `immersive-ar` is supported, and the hold thresholds. Tap **Start**, all
 tap once for each run; the status line names the next run and how to set up for it. Each run's row
 is saved on the phone (it survives a reload; each version keeps its own rows) and sent to the
 results folder; the rows list shows the server's answer per row and any flag. **Copy rows** copies
-them all, for any row the server did not save. **Start over** clears this version's rows on the
-phone; the server's files stay.
+them all, for any row the server did not save. **Start over** clears the rows of every version of
+this page on the phone; the server's files stay. growbot-13's rows, saved under the key with no
+version, are not touched.
+
+The results folder holds every version's rows, growbot-13's (`8f7ec35ebadd`) among them, and some
+ids repeat across versions. Select a series by `version` and grade each run by `key`: a flagged
+first try keeps its `id`, and its graded rerun is saved under `<id>-rerun`.
 
 The verdict, in this order:
 

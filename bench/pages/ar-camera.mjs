@@ -248,7 +248,10 @@ export function verdict(rows) {
     const missed = Object.keys(MISSED).filter((name) => checks[name] === false);
     return missed.length ? [`${id}: ${missed.map((name) => MISSED[name]).join('; ')}`] : [];
   });
-  const tracked = ['textured-off', 'long'].filter((id) => !(row(id).posed.changes.find(([, real]) => real)?.[0] <= 5000)).map((id) => `${id}: no real pose within 5 s`);
+  const tracked = ['textured-off', 'long'].flatMap((id) => {
+    if (!(row(id).posed.changes.find(([, real]) => real)?.[0] <= 5000)) return [`${id}: no real pose within 5 s`];
+    return row(id).posed.ms ? [] : [`${id}: no real pose in the graded window`]; // else paceFails would pass an empty pool
+  });
   if (health.length || tracked.length) return decide('fathom', [...health, ...tracked], arms);
 
   // The gate itself, before any pace verdict counts.
