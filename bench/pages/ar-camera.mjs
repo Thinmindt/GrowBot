@@ -201,9 +201,9 @@ export function verdict(rows) {
   // The gate itself, before any pace verdict counts.
   const odd = pool(['control1', 'control3', 'control5'].map((id) => rows[id]));
   const sameArm = paceFails(odd, pool(['control2', 'control4'].map((id) => rows[id])));
-  if (sameArm.length) return decide('fathom', [`controls 1, 3, 5 fail ${sameArm.join(', ')} against controls 2, 4: make the runs longer: open the page with ?secs=40, tap Start over, and run the series again; the margin stays`], arms);
+  if (sameArm.length) return decide('fathom', [`controls 1, 3, 5 fail ${sameArm.join(', ')} against controls 2, 4: make the runs longer than ${rows.control1.secs} s (?secs=), tap Start over, and run the series again; the margin stays`], arms);
   const light = paceFails(pool([rows['stall-light']]), controls);
-  if (!light.includes('lateness')) return decide('fathom', ['the light stall passed the lateness rule: open the page with ?stall=35 (under 40 ms), tap Start over, and run the series again; the 10 ms margin stays'], arms);
+  if (!light.includes('lateness')) return decide('fathom', [`the light stall passed the lateness rule: raise it above ${rows['stall-light'].stall.ms} ms (?stall=, under 40 ms), tap Start over, and run the series again; the 10 ms margin stays`], arms);
   const heavy = paceFails(pool([rows['stall-heavy']]), controls);
   const heavyMissed = ['rate', 'lateness', 'motion'].filter((rule) => !heavy.includes(rule));
   if (heavyMissed.length) return decide('fathom', [`the heavy stall passed ${heavyMissed.join(', ')}`], arms);

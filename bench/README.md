@@ -95,9 +95,11 @@ that walks with the ear on). It connects to no robot.
    overlay was not granted); a rerun of the AR runs with a lighter XR callback, which the page
    then asks for; or rows to send to Fathom, with the reason.
 
-Two options, for reruns the verdict asks for: `?secs=40` makes the 25 s runs longer, and
-`?stall=35` raises the light stall (keep it under 40 ms). Open the address with the option, tap
-**Start over**, and run the series again: the page never reruns a run whose row it already holds.
+Two options, for reruns the verdict asks for: `?secs=` sets the run length (25 s unless given,
+for example `?secs=40`), and `?stall=` the light stall (30 ms unless given, for example
+`?stall=35`; keep it under 40 ms). The verdict names the value to beat. Open the address with the
+option, tap **Start over**, and run the series again: the page never reruns a run whose row it
+already holds.
 
 How the runs are judged is in [ar-camera.mjs](pages/ar-camera.mjs), with no I/O; the page does
 the camera, sensors, AR session and storage. Every window starts 5 s after the AR session starts,

@@ -12,6 +12,7 @@ const fill = (n, value) => Array(n).fill(value);
 function row(id, over = {}) {
   const r = {
     id,
+    secs: 25,
     windowMs: 20000,
     ticks: { lateness: fill(500, 1), last60: 0, longestGap: 41 },
     motion: { gaps: fill(1200, 16.7), last60: 0, longestGap: 30 },
@@ -29,7 +30,7 @@ function row(id, over = {}) {
 // Every run of the plan, healthy, with stalls that the gate sees. `over` maps a run id to its changes.
 function series(over = {}) {
   const rows = Object.fromEntries(plan().filter((run) => !run.light).map((run) => [run.id, row(run.id)]));
-  rows['stall-light'] = row('stall-light', { ticks: { lateness: [...fill(450, 1), ...fill(50, 25)] } });
+  rows['stall-light'] = row('stall-light', { stall: { ms: 30, every: 210 }, ticks: { lateness: [...fill(450, 1), ...fill(50, 25)] } });
   rows['stall-heavy'] = row('stall-heavy', { ticks: { lateness: [...fill(400, 1), ...fill(40, 60)] }, motion: { gaps: [...fill(1100, 16.7), ...fill(100, 70)] } });
   rows.long = row('long', { windowMs: 295000, ticks: { lateness: fill(7375, 1), last60: 5875, last60Gap: 41 }, motion: { gaps: fill(17700, 16.7), last60: 14100, last60Gap: 30 } });
   for (const [id, changes] of Object.entries(over)) rows[id] = row(id, changes);
@@ -173,8 +174,8 @@ test('what criteria 4 and 5 do not decide goes to Fathom: a late pose, motion no
     [{ ar2: { ar: { firstRealPose: 5001 } } }, /ar2: no real pose/],
     [{ ar2: { ar: { firstRealPose: null } } }, /ar2: no real pose/],
     [{ ar2: { after: { motionAge: 1000 } } }, /ar2: motion was not back/],
-    [{ control3: late(30) }, /controls 1, 3, 5 fail lateness.*\?secs=40, tap Start over/],
-    [{ 'stall-light': {} }, /light stall passed.*\?stall=35 .*tap Start over/],
+    [{ control3: late(30) }, /controls 1, 3, 5 fail lateness.*longer than 25 s .*tap Start over/],
+    [{ 'stall-light': { stall: { ms: 30, every: 210 } } }, /light stall passed.*above 30 ms .*tap Start over/],
     [{ 'stall-heavy': { ticks: { lateness: [...fill(400, 1), ...fill(40, 60)] } } }, /heavy stall passed motion$/],
     [{ long: { windowMs: 295000, ticks: { lateness: [...fill(7345, 1), ...fill(30, 40)], last60: 5875 }, motion: { gaps: fill(17700, 16.7), last60: 14100 } } }, /last 60 s fail lateness/],
     [{ long: { windowMs: 295000, ticks: { lateness: fill(7375, 1), last60: 5875, last60Gap: 260 }, motion: { gaps: fill(17700, 16.7), last60: 14100, last60Gap: 30 } } }, /last 60 s fail stops/],
@@ -206,7 +207,6 @@ test('AR off pace with a sound gate asks for the getViewerPose-only rerun, whose
   const cases = [
     [late(21.1), 'camera', /still fails lateness by more than double/],
     [late(21), 'fathom', /misses lateness within double/],
-    [late(21.1), 'camera', /more than double/],
     [{ ticks: { longestGap: 251 } }, 'fathom', /misses stops within double/],
     [{}, 'fathom', /rerun passed/],
   ];
