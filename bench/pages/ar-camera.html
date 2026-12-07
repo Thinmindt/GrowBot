@@ -1,0 +1,316 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GrowBot bench: AR beside the front camera</title>
+<style>
+  body { font: 16px/1.4 system-ui, sans-serif; margin: 1rem; background: #fff; color: #111; }
+  button { font-size: 1.2rem; padding: 0.8rem 1.2rem; margin: 0.2rem 0; }
+  pre { white-space: pre-wrap; font-size: 12px; }
+</style>
+<h1>Bench: AR beside the front camera</h1>
+<p id="stamp"></p>
+<p id="status">Loading…</p>
+<button id="go" disabled>Start</button>
+<pre id="verdict"></pre>
+<p><button id="copy">Copy rows</button> <button id="restart">Start over</button></p>
+<pre id="rows"></pre>
+<canvas id="gl" width="1" height="1" hidden></canvas>
+<p><small>Part of GrowBot, under the PolyForm Noncommercial License 1.0.0:
+  <a href="https://polyformproject.org/licenses/noncommercial/1.0.0">https://polyformproject.org/licenses/noncommercial/1.0.0</a></small></p>
+<script type="module">
+  // The I/O for ar-camera.mjs: the front camera as the app opens and reads it, motion, the 40 ms
+  // loop, requestAnimationFrame, the AR session, and the rows (this phone's storage, the server,
+  // the copy button). Every run starts on a tap. See bench/README.md.
+  import { nextRun, startFailed, nextDeadline, motionCounts, summarize, arChecks, verdict, OUTCOMES, stamp } from './ar-camera.mjs';
+
+  const params = new URLSearchParams(location.search);
+  const opts = { secs: Number(params.get('secs')) || 25, stallMs: Number(params.get('stall')) || 30 };
+  const EAR = params.get('ear') === '1';
+  const KEY = 'growbot-bench:ar-camera';
+  const $ = (id) => document.getElementById(id);
+  const now = () => performance.now();
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  const rows = JSON.parse(localStorage.getItem(KEY)) ?? {};
+  // A row stored before its write was answered is never sent again.
+  for (const row of Object.values(rows)) row.post ??= 'no answer: the page reloaded before the server answered';
+  const save = () => localStorage.setItem(KEY, JSON.stringify(rows));
+  const version = await stamp(await Promise.all([location.pathname, './ar-camera.mjs'].map((url) => fetch(url).then((r) => r.text()))));
+  const xrSupported = await navigator.xr.isSessionSupported('immersive-ar');
+  $('stamp').textContent = `Version ${version}. immersive-ar supported: ${xrSupported}.`;
+
+  let rec = null; // the run being recorded, or null between runs
+  // The last motion sample and eye frame; 0 (page load) until the first, so every age stays a number in JSON.
+  let lastMotion = 0;
+  let lastEyeFrame = 0;
+  let eye = null; // the front camera: { stream, track, video, settings }
+  let earOn = false;
+  let wakeLock = null;
+  let order = 'eye-first'; // 'eye-last' once AR would not start beside the open eye
+  let errors = []; // why AR would not start, kept across the tap that tries the other order
+  const note = (what) => rec?.events.push({ at: Math.round(now() - rec.t0), what });
+
+  addEventListener('devicemotion', (e) => {
+    if (!motionCounts(e.accelerationIncludingGravity, e.rotationRate)) return;
+    const at = now();
+    rec?.motion.push([at, at - lastMotion]);
+    lastMotion = at;
+  });
+
+  // The forward walk's loop: due every 40 ms; lateness is when a tick fired minus when it was due.
+  let due = now() + 40;
+  let lastTick = now();
+  setTimeout(function tick() {
+    const at = now();
+    rec?.ticks.push([at, at - lastTick, at - due]);
+    lastTick = at;
+    due = nextDeadline(due, now());
+    setTimeout(tick, due - now());
+  }, 40);
+
+  requestAnimationFrame(function frame() {
+    rec?.raf.push(now());
+    requestAnimationFrame(frame);
+  });
+
+  document.addEventListener('visibilitychange', () => note(document.visibilityState));
+  // The app asks for a wake lock on every touch (next.html:15721).
+  addEventListener('pointerdown', () => navigator.wakeLock.request('screen').then((lock) => {
+    wakeLock = lock;
+    lock.onrelease = () => { wakeLock = null; };
+  }));
+
+  // The front eye as the app opens it: about 320x240, no frame-rate ask (next.html:927-934, :9637).
+  async function openEye() {
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 320 }, height: { ideal: 240 }, facingMode: 'user' } });
+    const track = stream.getVideoTracks()[0];
+    const video = Object.assign(document.createElement('video'), { srcObject: stream, muted: true, playsInline: true, autoplay: true });
+    video.style.cssText = 'position:fixed;width:2px;height:2px;opacity:0;pointer-events:none;left:-10px;top:-10px';
+    document.body.append(video); // attached, so the phone decodes frames (next.html:9658)
+    for (const type of ['mute', 'unmute', 'ended']) track.addEventListener(type, () => note(type));
+    video.requestVideoFrameCallback(function frame() {
+      lastEyeFrame = now();
+      rec?.eye.push(lastEyeFrame);
+      video.requestVideoFrameCallback(frame);
+    });
+    eye = { stream, track, video, settings: track.getSettings() };
+  }
+  function closeEye() {
+    eye.stream.getTracks().forEach((t) => t.stop());
+    eye.video.remove();
+    eye = null;
+  }
+  // The eye's next frame. An eye that sends none for 5 s is closed, so the retry opens it again.
+  async function eyeFrame() {
+    const frame = new Promise((resolve) => eye.video.requestVideoFrameCallback(resolve));
+    if ((await Promise.race([frame, sleep(5000)])) === undefined) {
+      closeEye();
+      throw new Error('the front camera sent no frame for 5 s');
+    }
+  }
+
+  // Both of the app's reads of the eye: 48x36 pixels (and FaceDetector, where there is one) every
+  // 250 ms (next.html:9672, :9682, :9684), and a 320-wide JPEG every 2.5 s (:9877, :9981-9986).
+  const small = Object.assign(document.createElement('canvas'), { width: 48, height: 36 });
+  const smallCtx = small.getContext('2d');
+  let faces = null;
+  try {
+    faces = new FaceDetector({ fastMode: true, maxDetectedFaces: 1 }); // as the app does: none where the browser has none
+  } catch {}
+  setInterval(() => {
+    if (!eye?.video.videoWidth) return;
+    smallCtx.drawImage(eye.video, 0, 0, 48, 36);
+    const px = smallCtx.getImageData(0, 0, 48, 36).data;
+    let luma = 0;
+    for (let i = 0; i < px.length; i += 4) luma += px[i] * 0.3 + px[i + 1] * 0.59 + px[i + 2] * 0.11;
+    faces?.detect(small).then((found) => { if (rec) rec.faces += found.length; }, () => { faces = null; });
+  }, 250);
+  const big = document.createElement('canvas');
+  setInterval(() => {
+    if (!eye?.video.videoWidth || eye.track.readyState !== 'live' || eye.track.muted) return;
+    big.width = 320;
+    big.height = Math.round((320 * eye.video.videoHeight) / eye.video.videoWidth);
+    big.getContext('2d').drawImage(eye.video, 0, 0, big.width, big.height);
+    big.toDataURL('image/jpeg', 0.55);
+    if (rec) rec.jpegs++;
+  }, 2500);
+
+  // The ear, only with ?ear=1: the mic, an analyser and the ScriptProcessor ring tap (next.html:8230-8250).
+  async function openEar() {
+    const mic = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const ctx = new AudioContext();
+    const src = ctx.createMediaStreamSource(mic);
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 2048;
+    src.connect(analyser);
+    const ring = new Float32Array(Math.round(1.2 * ctx.sampleRate));
+    let w = 0;
+    const tap = ctx.createScriptProcessor(4096, 1, 1);
+    tap.onaudioprocess = (ev) => {
+      const d = ev.inputBuffer.getChannelData(0);
+      for (let i = 0; i < d.length; i++) { ring[w] = d[i]; w = (w + 1) % ring.length; }
+    };
+    const sink = ctx.createGain();
+    sink.gain.value = 0;
+    src.connect(tap);
+    tap.connect(sink);
+    sink.connect(ctx.destination);
+    earOn = true;
+  }
+
+  // An immersive-ar session with the page as its overlay. t0 is when requestSession resolved; the
+  // recording and the wait for the session's end start there, and a later step that throws ends it.
+  const gl = $('gl').getContext('webgl', { xrCompatible: true });
+  async function startAR() {
+    const session = await navigator.xr.requestSession('immersive-ar', { optionalFeatures: ['dom-overlay'], domOverlay: { root: document.documentElement } });
+    const t0 = now();
+    begin(t0);
+    const ended = new Promise((resolve) => session.addEventListener('end', () => resolve(now())));
+    try {
+      session.updateRenderState({ baseLayer: new XRWebGLLayer(session, gl) });
+      return { session, t0, ended, space: await session.requestReferenceSpace('local') };
+    } catch (err) {
+      session.end();
+      throw err;
+    }
+  }
+
+  // Records every stream from t0 (begin) to the run's end, with the stall load in the stall runs.
+  const begin = (t0) => { rec = { t0, ticks: [], motion: [], raf: [], eye: [], events: [], faces: 0, jpegs: 0 }; };
+  async function record(run) {
+    const { t0 } = rec;
+    const stall = run.stall && setInterval(() => {
+      const until = now() + run.stall.ms;
+      while (now() < until);
+    }, run.stall.every);
+    const end = t0 + run.secs * 1000;
+    await sleep(end - now());
+    clearInterval(stall);
+    const r = rec;
+    rec = null;
+    const numbers = summarize({ ...r, end });
+    return {
+      ...numbers,
+      eye: { ...numbers.eye, facingMode: eye.settings.facingMode, settings: eye.settings, state: eye.track.readyState, muted: eye.track.muted },
+      events: r.events,
+      faceDetector: faces !== null,
+      faces: r.faces,
+      jpegs: r.jpegs,
+      wakeLock: wakeLock !== null,
+    };
+  }
+
+  async function arRun(run) {
+    const tap = now();
+    if (order === 'eye-last') {
+      if (eye) closeEye(); // every track stopped, then AR, then the eye (WebXR AR module issue 87)
+    } else {
+      await eyeFrame();
+    }
+    let xr;
+    try {
+      xr = await startAR();
+      if (order === 'eye-last') await openEye();
+    } catch (err) {
+      rec = null;
+      xr?.session.end();
+      const failed = startFailed(order, errors, `${err.name}: ${err.message}`);
+      ({ order, errors } = failed);
+      return failed.row; // null: tap to try the other order
+    }
+    const { session, t0, space, ended } = xr;
+    const ar = { started: true, order, errors, tapToSession: Math.round(t0 - tap), overlay: session.domOverlayState?.type ?? null, xrFrames: 0, posedFrames: 0, firstRealPose: null };
+    errors = [];
+    session.requestAnimationFrame(function onFrame(time, frame) {
+      session.requestAnimationFrame(onFrame);
+      ar.xrFrames++;
+      const pose = frame.getViewerPose(space);
+      if (!pose) return;
+      ar.posedFrames++;
+      if (!pose.emulatedPosition && ar.firstRealPose === null) ar.firstRealPose = Math.round(now() - t0);
+      if (run.light) return; // the rerun's callback does nothing but getViewerPose
+      gl.bindFramebuffer(gl.FRAMEBUFFER, session.renderState.baseLayer.framebuffer);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+    });
+    const measured = await record(run);
+    ar.endAsked = Math.round(now() - t0);
+    session.end();
+    const endedAt = await ended;
+    ar.endedAt = Math.round(endedAt - t0);
+    await sleep(endedAt + 5000 - now());
+    const after = { eyeState: eye.track.readyState, eyeMuted: eye.track.muted, eyeAge: Math.round(now() - lastEyeFrame), motionAge: Math.round(now() - lastMotion) };
+    return { ...measured, ar, after };
+  }
+
+  // A control starts once the eye delivers frames; its clock starts then.
+  async function controlRun(run) {
+    if (!eye) await openEye();
+    await eyeFrame();
+    begin(now());
+    return record(run);
+  }
+
+  async function post(row) {
+    try {
+      const res = await fetch('/results', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify([row]), signal: AbortSignal.timeout(30000) });
+      return res.status;
+    } catch (err) {
+      return `no answer: ${err.message}`;
+    }
+  }
+
+  $('go').onclick = async () => {
+    const run = nextRun(rows, opts);
+    $('go').disabled = true;
+    try {
+      if (EAR && !earOn) await openEar();
+      if (run.arm === 'ar' && order === 'eye-first' && !eye) {
+        await openEye(); // AR needs a fresh tap, so the camera's own prompt gets a tap of its own
+        return show('Front camera on. Tap to start the run.');
+      }
+      $('status').textContent = `Running ${run.id}…`;
+      const measured = run.arm === 'ar' ? await arRun(run) : await controlRun(run);
+      if (!measured) return show('AR did not start beside the front camera. Tap to try the other order: camera off, AR, then the camera.');
+      const row = { id: run.id, arm: run.arm, secs: run.secs, stall: run.stall, light: run.light, version, xrSupported, ear: EAR, at: new Date().toISOString(), ...measured };
+      rows[run.id] = row;
+      save(); // Start stays off until the server answers, so nothing of this lands in the next run
+      row.post = await post(row);
+      save();
+      show();
+    } catch (err) {
+      // A refused camera or microphone, or anything else unplanned: say so, and let a tap retry the run.
+      show(`${run.id} stopped: ${err.name}: ${err.message}. Tap to try it again.`);
+    }
+  };
+
+  $('copy').onclick = () => navigator.clipboard.writeText(JSON.stringify(Object.values(rows)));
+  $('restart').onclick = () => {
+    if (!confirm('Clear every row on this phone and start over?')) return;
+    localStorage.removeItem(KEY);
+    location.reload();
+  };
+
+  function show(message) {
+    const run = nextRun(rows, opts);
+    const v = verdict(rows);
+    $('go').disabled = !run;
+    $('status').textContent = message ?? (run ? `Next: ${run.id} (${describe(run)}). Tap when ready.` : 'No more runs. The verdict is below.');
+    const arms = Object.keys(v.arms).length ? [`Per arm (logged, not graded): ${JSON.stringify(v.arms, null, 1)}`] : [];
+    $('verdict').textContent = v.outcome === 'incomplete' ? '' : [OUTCOMES[v.outcome], ...v.why, ...arms].join('\n');
+    $('rows').textContent = Object.values(rows).map(line).join('\n');
+  }
+  function describe(run) {
+    if (run.stall) return `no AR, ${run.stall.ms} ms stall every ${run.stall.every} ms, ${run.secs} s`;
+    return `${run.arm === 'ar' ? 'AR' : 'no AR'}${run.light ? ', getViewerPose only' : ''}, ${run.secs} s`;
+  }
+  function line(row) {
+    const server = `server: ${row.post}${row.post >= 200 && row.post < 300 ? ' (2xx, saved)' : ' (not saved: use Copy rows)'}`;
+    if (row.ar && !row.ar.started) return `${row.id}: AR did not start (${row.ar.errors.map((e) => e.error).join('; ')}); ${server}`;
+    const ar = row.ar ? ` pose ${row.ar.firstRealPose} ms, overlay ${row.ar.overlay}, eye back ${arChecks(row).eyeBack},` : '';
+    return `${row.id}:${ar} eye gap ${row.eye.longestGap} ms, ticks ${row.ticks.rate}/s p99 ${row.ticks.p99} ms, motion p99 ${row.motion.p99} ms, rAF ${row.raf.fps}/s; ${server}`;
+  }
+
+  show();
+</script>
