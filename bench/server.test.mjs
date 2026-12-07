@@ -168,16 +168,18 @@ test('the log line carries the caller address serve passes on', async (t) => {
   assert.equal(line.forwardedFor, '100.101.102.103');
 });
 
-test('run from the command line, it listens on 127.0.0.1 only and saves a row', async (t) => {
+test('run from the command line, it listens on 127.0.0.1 only and keeps its own caps', async (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bench-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const resultsDir = path.join(root, 'results'); // not there yet: the server makes it
+  const resultsDir = path.join(root, 'exports', 'results'); // neither folder is there yet: the server makes both
   const env = { BENCH_PORT: '0', BENCH_ORIGIN: ORIGIN, BENCH_RESULTS_DIR: resultsDir };
   const child = spawn(process.execPath, [fileURLToPath(new URL('./server.mjs', import.meta.url))], { env });
   t.after(() => child.kill());
   const [line] = await once(child.stdout, 'data');
-  const [, port] = String(line).match(/^bench server on 127\.0\.0\.1:(\d+) /);
-  // No caps passed: the server's own defaults take the row.
-  assert.equal((await request(Number(port), json('[1]'))).status, 201);
-  assert.equal(files(resultsDir).length, 1);
+  const port = Number(String(line).match(/^bench server on 127\.0\.0\.1:(\d+) /)[1]);
+  // No caps passed: the server's own write cap takes a row, and its 50 MiB folder cap stops the next.
+  assert.equal((await request(port, json('[1]'))).status, 201);
+  fs.writeFileSync(path.join(resultsDir, 'full.json'), '');
+  fs.truncateSync(path.join(resultsDir, 'full.json'), 50 * 1024 * 1024);
+  assert.equal((await request(port, json('[1]'))).status, 507);
 });
