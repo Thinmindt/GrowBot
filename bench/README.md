@@ -25,10 +25,10 @@ dependencies (Node 18+).
 2. Start the server, with the address the phone will open as its origin:
 
    ```bash
-   BENCH_ORIGIN=https://<machine>.<tailnet>.ts.net BENCH_RESULTS_DIR=~/bench-results node bench/server.mjs
+   BENCH_ORIGIN=https://<machine>.<tailnet>.ts.net BENCH_PORT=8790 BENCH_RESULTS_DIR=~/bench-results node bench/server.mjs
    ```
 
-   `BENCH_PORT` (default 8790) and `BENCH_DIR` (default `bench/pages`) are optional.
+   `BENCH_DIR` (default `bench/pages`) is optional.
 3. On the computer that runs Tailscale:
 
    ```bash
@@ -50,6 +50,7 @@ Description=GrowBot bench server (behind tailscale serve)
 
 [Service]
 Environment=BENCH_ORIGIN=https://<machine>.<tailnet>.ts.net
+Environment=BENCH_PORT=8790
 Environment=BENCH_RESULTS_DIR=%h/bench-results
 ExecStart=/usr/bin/node %h/GrowBot/bench/server.mjs
 Restart=on-failure

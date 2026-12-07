@@ -10,8 +10,8 @@
  *
  * Usage:
  *   BENCH_ORIGIN=https://<machine>.<tailnet>.ts.net \
- *   BENCH_RESULTS_DIR=/path/to/results node bench/server.mjs
- *   Optional: BENCH_PORT (default 8790), BENCH_DIR (default bench/pages)
+ *   BENCH_PORT=8790 BENCH_RESULTS_DIR=/path/to/results node bench/server.mjs
+ *   Optional: BENCH_DIR (default bench/pages)
  */
 
 import http from 'node:http';
@@ -156,7 +156,7 @@ export function createBenchServer({ benchDir, resultsDir, origin, maxWrite = MAX
 if (path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const { BENCH_ORIGIN, BENCH_RESULTS_DIR } = process.env;
   fs.mkdirSync(BENCH_RESULTS_DIR, { recursive: true });
-  const port = Number(process.env.BENCH_PORT || 8790);
+  const port = Number(process.env.BENCH_PORT);
   const server = createBenchServer({
     benchDir: process.env.BENCH_DIR || path.join(__dirname, 'pages'),
     resultsDir: BENCH_RESULTS_DIR,

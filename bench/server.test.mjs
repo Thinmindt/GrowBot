@@ -62,7 +62,9 @@ const files = (dir) => fs.readdirSync(dir);
 
 test('serves the bench pages and nothing outside their folder', async (t) => {
   const { port } = await start(t);
-  assert.equal((await request(port)).text, '<h1>bench</h1>');
+  const page = await request(port);
+  assert.equal(page.text, '<h1>bench</h1>');
+  assert.equal(page.type, 'text/html; charset=utf-8'); // opened as a page, not downloaded
   assert.equal((await request(port, { path: '/notes.txt' })).type, 'application/octet-stream'); // a type not in the list
   assert.equal((await request(port, { path: '/%2e%2e%2fsecret.txt' })).status, 403);
   assert.equal((await request(port, { path: '/%2e%2f' })).status, 404); // the folder itself
@@ -166,12 +168,16 @@ test('the log line carries the caller address serve passes on', async (t) => {
   assert.equal(line.forwardedFor, '100.101.102.103');
 });
 
-test('run from the command line, it listens on 127.0.0.1 only', async (t) => {
+test('run from the command line, it listens on 127.0.0.1 only and saves a row', async (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bench-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const env = { BENCH_PORT: '0', BENCH_ORIGIN: ORIGIN, BENCH_RESULTS_DIR: path.join(root, 'results') };
+  const resultsDir = path.join(root, 'results'); // not there yet: the server makes it
+  const env = { BENCH_PORT: '0', BENCH_ORIGIN: ORIGIN, BENCH_RESULTS_DIR: resultsDir };
   const child = spawn(process.execPath, [fileURLToPath(new URL('./server.mjs', import.meta.url))], { env });
   t.after(() => child.kill());
   const [line] = await once(child.stdout, 'data');
-  assert.match(String(line), /^bench server on 127\.0\.0\.1:\d+ /);
+  const [, port] = String(line).match(/^bench server on 127\.0\.0\.1:(\d+) /);
+  // No caps passed: the server's own defaults take the row.
+  assert.equal((await request(Number(port), json('[1]'))).status, 201);
+  assert.equal(files(resultsDir).length, 1);
 });
