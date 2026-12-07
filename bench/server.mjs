@@ -19,6 +19,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { pipeline } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -81,7 +82,8 @@ function serveStatic(res, pathname, benchDir) {
       'Content-Length': stat.size,
       'Cache-Control': 'no-store',
     });
-    fs.createReadStream(resolved).pipe(res);
+    // pipeline closes the file and the answer together if either fails.
+    pipeline(fs.createReadStream(resolved), res, () => {});
   });
 }
 
@@ -97,14 +99,19 @@ async function writeResult(req, res, opts) {
 
   let used = 0;
   for (const name of await fsp.readdir(opts.resultsDir)) {
-    used += (await fsp.stat(path.join(opts.resultsDir, name))).size;
+    // A file another write renames, or the operator clears, mid-scan takes no room.
+    const stat = await fsp.stat(path.join(opts.resultsDir, name)).catch((err) => {
+      if (err.code !== 'ENOENT') throw err;
+      return { size: 0 };
+    });
+    used += stat.size;
   }
   if (used + body.length > opts.maxFolder) return send(res, 507, 'Results folder is full');
 
   // The server names the file; a reader never sees it half written.
   const name = new Date().toISOString().replace(/[:.]/g, '-') + '-' + crypto.randomBytes(3).toString('hex') + '.json';
   const tmp = path.join(opts.resultsDir, '.' + name + '.tmp');
-  await fsp.writeFile(tmp, body, { flag: 'wx' });
+  await fsp.writeFile(tmp, body);
   await fsp.rename(tmp, path.join(opts.resultsDir, name));
   res.writeHead(201, { 'Content-Type': 'application/json' });
   res.end(JSON.stringify({ file: name }));
@@ -114,16 +121,18 @@ export function createBenchServer({ benchDir, resultsDir, origin, maxWrite = MAX
   const opts = { benchDir: path.resolve(benchDir), resultsDir, origin: new URL(origin).origin, maxWrite, maxFolder };
 
   return http.createServer((req, res) => {
-    const host = String(req.headers.host || '').toLowerCase();
+    const host = req.headers.host;
     const origin = req.headers.origin;
     // One line per request: what serve passed on, so the guard can be checked against real traffic.
+    // Behind serve the socket is always 127.0.0.1; the caller's tailnet address is in X-Forwarded-For.
     res.on('finish', () => {
-      console.log(JSON.stringify({ method: req.method, url: req.url, status: res.statusCode, host, origin, from: req.socket.remoteAddress }));
+      const forwardedFor = req.headers['x-forwarded-for'];
+      console.log(JSON.stringify({ method: req.method, url: req.url, status: res.statusCode, host, origin, forwardedFor }));
     });
 
     let pathname;
     try {
-      pathname = new URL(req.url || '/', 'http://bench').pathname;
+      pathname = new URL(req.url, 'http://bench').pathname;
     } catch {
       return send(res, 400, 'Bad Request');
     }
@@ -140,12 +149,8 @@ export function createBenchServer({ benchDir, resultsDir, origin, maxWrite = MAX
   });
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const { BENCH_ORIGIN, BENCH_RESULTS_DIR } = process.env;
-  if (!BENCH_ORIGIN || !BENCH_RESULTS_DIR) {
-    console.error('Set BENCH_ORIGIN (https://<machine>.<tailnet>.ts.net) and BENCH_RESULTS_DIR.');
-    process.exit(1);
-  }
   fs.mkdirSync(BENCH_RESULTS_DIR, { recursive: true });
   const port = Number(process.env.BENCH_PORT || 8790);
   const server = createBenchServer({
@@ -153,5 +158,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     resultsDir: BENCH_RESULTS_DIR,
     origin: BENCH_ORIGIN,
   });
-  server.listen(port, '127.0.0.1', () => console.log(`bench server on http://127.0.0.1:${port} for ${BENCH_ORIGIN}`));
+  server.listen(port, '127.0.0.1', () => {
+    const { address, port: bound } = server.address();
+    console.log(`bench server on ${address}:${bound} for ${BENCH_ORIGIN}`);
+  });
 }

@@ -11,8 +11,9 @@ dependencies (Node 18+).
   name and then renamed.
 - Everything else is refused: any other path or method, `OPTIONS`, a Content-Type other than
   exactly `application/json`, an Origin other than the bench's own (or none), a body over 256 KiB
-  or with no Content-Length, and any write once the folder holds 50 MiB. Nothing in the results
-  folder is ever served.
+  or with no Content-Length, and any write that would take the folder past 50 MiB (move old files
+  out of the results folder to make room; no restart needed). Nothing in the results folder is
+  ever served.
 - It listens on 127.0.0.1 only. HTTPS comes from [Tailscale Serve](https://tailscale.com/kb/1242/tailscale-serve),
   which only devices on your tailnet can reach. Never use Funnel, which is public.
 
@@ -59,8 +60,9 @@ WantedBy=default.target
 
 ## What it logs
 
-One JSON line per request: method, URL, status, and the Host, Origin and caller address the
-request arrived with. Nothing from the body. If the first request through Tailscale is refused as
+One JSON line per request: method, URL, status, the Host and Origin it arrived with, and
+`forwardedFor`, the caller's tailnet address as Serve passes it in `X-Forwarded-For`. Nothing from
+the body. If the first request through Tailscale is refused as
 `Forbidden host`, the logged `host` shows what Serve passed on.
 
 ## Tests

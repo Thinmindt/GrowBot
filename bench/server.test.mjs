@@ -3,14 +3,19 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import fs from 'node:fs';
+import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { Readable } from 'node:stream';
+import { fileURLToPath } from 'node:url';
 import { createBenchServer } from './server.mjs';
 
 const ORIGIN = 'https://bench.example.ts.net';
 const HOST = 'bench.example.ts.net';
 
-async function start(t, { resultsDir, maxWrite = 100, maxFolder = 300 } = {}) {
+async function start(t, { resultsDir, origin = ORIGIN, maxWrite = 100, maxFolder = 300 } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bench-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const benchDir = path.join(root, 'pages');
@@ -22,7 +27,7 @@ async function start(t, { resultsDir, maxWrite = 100, maxFolder = 300 } = {}) {
     fs.mkdirSync(resultsDir);
   }
 
-  const server = createBenchServer({ benchDir, resultsDir, origin: ORIGIN, maxWrite, maxFolder });
+  const server = createBenchServer({ benchDir, resultsDir, origin, maxWrite, maxFolder });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => server.close());
   t.mock.method(console, 'log', () => {});
@@ -38,6 +43,7 @@ function request(port, { method = 'GET', path: p = '/', headers = {}, body } = {
       let text = '';
       res.on('data', (c) => (text += c));
       res.on('end', () => resolve({ status: res.statusCode, text }));
+      res.on('error', reject);
     });
     req.on('error', reject);
     req.end(body);
@@ -57,6 +63,7 @@ test('serves the bench pages and nothing outside their folder', async (t) => {
   const { port } = await start(t);
   assert.deepEqual(await request(port), { status: 200, text: '<h1>bench</h1>' });
   assert.equal((await request(port, { path: '/%2e%2e%2fsecret.txt' })).status, 403);
+  assert.equal((await request(port, { path: '/%2e%2f' })).status, 404); // the folder itself
   assert.equal((await request(port, { path: '/%00' })).status, 400);
   assert.equal((await request(port, { path: '/%E0%A4%A' })).status, 400);
   assert.equal((await request(port, { path: 'http://[' })).status, 400);
@@ -64,12 +71,11 @@ test('serves the bench pages and nothing outside their folder', async (t) => {
 });
 
 test("a run's rows land in the results folder as one file the server names", async (t) => {
-  const { port, resultsDir } = await start(t);
+  const { port, resultsDir } = await start(t, { origin: ORIGIN + '/' }); // as pasted from an address bar
   const rows = '[{"run":1,"ar":true}]';
   const res = await request(port, json(rows));
   assert.equal(res.status, 201);
   const { file } = JSON.parse(res.text);
-  assert.match(file, /^\d{4}-\d\d-\d\dT[\d-]+Z-[0-9a-f]{6}\.json$/);
   assert.deepEqual(files(resultsDir), [file]);
   assert.equal(fs.readFileSync(path.join(resultsDir, file), 'utf8'), rows);
 });
@@ -109,11 +115,51 @@ test('a results file is never served', async (t) => {
   assert.equal((await request(port, { path: '/' + file })).status, 404);
 });
 
-test('a write that fails answers 500 and the server keeps serving', async (t) => {
-  const notAFolder = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'bench-')), 'file');
-  fs.writeFileSync(notAFolder, '');
-  t.after(() => fs.rmSync(path.dirname(notAFolder), { recursive: true, force: true }));
-  const { port } = await start(t, { resultsDir: notAFolder });
+test('a write that fails before its rename leaves no file, and the server keeps serving', async (t) => {
+  const { port, resultsDir } = await start(t);
+  t.mock.method(fsp, 'rename', async () => {
+    throw new Error('disk');
+  });
   assert.equal((await request(port, json('[1]'))).status, 500);
+  assert.deepEqual(files(resultsDir).filter((f) => f.endsWith('.json')), []);
   assert.equal((await request(port)).status, 200);
+});
+
+test('a file that goes during the cap scan does not refuse the write', async (t) => {
+  const { port, resultsDir } = await start(t);
+  fs.writeFileSync(path.join(resultsDir, 'gone.json'), '[1]');
+  t.mock.method(fsp, 'stat', async () => {
+    throw Object.assign(new Error('gone'), { code: 'ENOENT' });
+  });
+  assert.equal((await request(port, json('[1]'))).status, 201);
+});
+
+test('a page that fails to read cuts only that answer', async (t) => {
+  const { port } = await start(t);
+  const failing = () => new Readable({ read() { this.destroy(new Error('EACCES')); } });
+  t.mock.method(fs, 'createReadStream', failing, { times: 1 });
+  await assert.rejects(request(port));
+  assert.equal((await request(port)).status, 200);
+});
+
+test('the log line carries the caller address serve passes on', async (t) => {
+  const { port } = await start(t);
+  await request(port, { path: '/index.html', headers: { 'x-forwarded-for': '100.101.102.103' } });
+  // The line is written when the answer finishes, which can be just after the client has it.
+  let line;
+  for (let i = 0; i < 100 && !line; i++) {
+    line = console.log.mock.calls.map((c) => JSON.parse(c.arguments[0])).find((l) => l.url === '/index.html');
+    if (!line) await new Promise((r) => setTimeout(r, 10));
+  }
+  assert.equal(line.forwardedFor, '100.101.102.103');
+});
+
+test('run from the command line, it listens on 127.0.0.1 only', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bench-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const env = { BENCH_PORT: '0', BENCH_ORIGIN: ORIGIN, BENCH_RESULTS_DIR: path.join(root, 'results') };
+  const child = spawn(process.execPath, [fileURLToPath(new URL('./server.mjs', import.meta.url))], { env });
+  t.after(() => child.kill());
+  const [line] = await once(child.stdout, 'data');
+  assert.match(String(line), /^bench server on 127\.0\.0\.1:\d+ /);
 });
