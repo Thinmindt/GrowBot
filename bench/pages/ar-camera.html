@@ -39,8 +39,9 @@
   $('stamp').textContent = `Version ${version}. immersive-ar supported: ${xrSupported}.`;
 
   let rec = null; // the run being recorded, or null between runs
-  let lastMotion = -Infinity;
-  let lastEyeFrame = -Infinity;
+  // The last motion sample and eye frame; 0 (page load) until the first, so every age stays a number in JSON.
+  let lastMotion = 0;
+  let lastEyeFrame = 0;
   let eye = null; // the front camera: { stream, track, video, settings }
   let earOn = false;
   let wakeLock = null;
@@ -281,7 +282,6 @@
     const run = nextRun(rows, opts);
     const v = verdict(rows);
     $('go').disabled = !run;
-    $('go').textContent = Object.keys(rows).length ? 'Tap for the next run' : 'Start';
     $('status').textContent = message ?? (run ? `Next: ${run.id} (${describe(run)}). Tap when ready.` : 'No more runs. The verdict is below.');
     const arms = Object.keys(v.arms).length ? [`Per arm (logged, not graded): ${JSON.stringify(v.arms, null, 1)}`] : [];
     $('verdict').textContent = v.outcome === 'incomplete' ? '' : [OUTCOMES[v.outcome], ...v.why, ...arms].join('\n');

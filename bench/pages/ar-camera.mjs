@@ -15,7 +15,7 @@ const CONTROL = five('control');
 const LIGHT = five('light');
 
 // Every run in order, each one tap. The light runs are asked for only when the verdict says so.
-export function plan({ secs = 25, stallMs = 30 } = {}) {
+export function plan({ secs, stallMs } = {}) {
   const runs = [{ id: 'warmup', arm: 'ar', secs }];
   for (let i = 0; i < 5; i++) runs.push({ id: AR[i], arm: 'ar', secs }, { id: CONTROL[i], arm: 'control', secs });
   runs.push(
@@ -27,11 +27,11 @@ export function plan({ secs = 25, stallMs = 30 } = {}) {
   return runs;
 }
 
-// The run the next tap starts, or null when the series is over.
+// The run the next tap starts, or undefined when the series is over.
 export function nextRun(rows, opts) {
   const { outcome } = verdict(rows);
-  if (outcome === 'camera') return null;
-  return plan(opts).find((run) => !rows[run.id] && (!run.light || outcome === 'light')) ?? null;
+  if (outcome === 'camera') return undefined;
+  return plan(opts).find((run) => !rows[run.id] && (!run.light || outcome === 'light'));
 }
 
 // The forward walk's 40 ms deadline chain (app/forward-walk.js:81): a tick 40 ms or more late re-anchors.
@@ -48,7 +48,7 @@ export function percentile(values, p) {
 }
 
 const round1 = (x) => Math.round(x * 10) / 10;
-const max = (values) => values.reduce((a, b) => (b > a ? b : a), 0);
+const max = (values) => Math.max(...values);
 const spread = (values) => ({
   p50: percentile(values, 50),
   p95: percentile(values, 95),
@@ -93,14 +93,14 @@ export function summarize({ t0, end, ticks, motion, raf, eye }) {
     raf: { fps: round1(raf.filter(inWindow).length / secs), longestGap: round1(longestQuiet(raf.filter(inWindow), from, end)) },
     eye: {
       frames: eye.filter(inWindow).length,
-      startGap: round1(longestQuiet(eye.filter((at) => at > t0 && at < from), t0, from)),
+      startGap: round1(longestQuiet(eye.filter((at) => at < from), t0, from)),
       longestGap: round1(longestQuiet(eye.filter(inWindow), eye.filter((at) => at < from).at(-1) ?? from, end)),
     },
   };
 }
 
 // The pace samples of some runs, pooled from their raw values.
-export function pool(rows, last60 = false) {
+export function pool(rows, last60) {
   const cut = (values, at) => (last60 ? values.slice(at) : values);
   return {
     lateness: rows.flatMap((r) => cut(r.ticks.lateness, r.ticks.last60)),

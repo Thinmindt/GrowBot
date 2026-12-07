@@ -53,9 +53,9 @@ test('the plan: a warm-up, AR and control alternating five times, the two stalls
 test('the next run is the first one missing; the light rerun comes only when the verdict asks; a camera fail ends the series', () => {
   assert.equal(nextRun({}, {}).id, 'warmup');
   assert.equal(nextRun({ warmup: row('warmup'), ar1: row('ar1') }, {}).id, 'control1');
-  assert.equal(nextRun(series(), {}), null);
+  assert.equal(nextRun(series(), {}), undefined);
   assert.equal(nextRun(series({ ar2: late(30) }), {}).id, 'light1');
-  assert.equal(nextRun({ warmup: row('warmup'), ar1: row('ar1', { ar: { started: false } }) }, {}), null);
+  assert.equal(nextRun({ warmup: row('warmup'), ar1: row('ar1', { ar: { started: false } }) }, {}), undefined);
 });
 
 test('the loop is due every 40 ms, and a tick 40 ms or more late re-anchors it', () => {
@@ -68,6 +68,7 @@ test('a motion sample counts only when gravity and rotation are all finite', () 
   const rotation = { alpha: 1, beta: 2, gamma: 3 };
   assert.equal(motionCounts(gravity, rotation), true);
   assert.equal(motionCounts(gravity, null), false);
+  assert.equal(motionCounts(null, rotation), false);
   assert.equal(motionCounts(gravity, { ...rotation, gamma: null }), false);
 });
 
@@ -81,7 +82,7 @@ test('a run is measured from 5 s after its start, to 0.1 ms, and a stream that s
   const s = summarize({
     t0: 1000,
     end: 26000,
-    ticks: [[3000, 40, 9], [6000, 40, 1.26], [6040, 40.04, 1.24]],
+    ticks: [[3000, 40, 9], [6000, 40, 1.26], [6040, 40.04, 1.24], [26005, 19965, 5]],
     motion: [[7000, 16.66]],
     raf: [6500, 7000],
     eye: [1500, 2900, 7000],
@@ -90,11 +91,19 @@ test('a run is measured from 5 s after its start, to 0.1 ms, and a stream that s
   assert.deepEqual(s.ticks.lateness, [1.3, 1.2]);
   assert.deepEqual(s.ticks.gaps, [40, 40]);
   assert.equal(s.ticks.rate, 0.1);
-  assert.equal(s.ticks.longestGap, 19960);
+  assert.equal(s.ticks.longestGap, 19965);
   assert.deepEqual(s.motion.gaps, [16.7]);
   assert.equal(s.motion.longestGap, 19000);
   assert.deepEqual(s.raf, { fps: 0.1, longestGap: 19000 });
   assert.deepEqual(s.eye, { frames: 1, startGap: 3100, longestGap: 19000 });
+});
+
+test('a run with no motion, no ticks and no eye frames shows each as quiet for the whole run', () => {
+  const s = summarize({ t0: 0, end: 25000, ticks: [], motion: [], raf: [], eye: [] });
+  assert.equal(s.ticks.longestGap, 25000);
+  assert.equal(s.motion.longestGap, 25000);
+  assert.equal(s.motion.max, -Infinity);
+  assert.deepEqual(s.eye, { frames: 0, startGap: 5000, longestGap: 20000 });
 });
 
 test('the 5-minute run marks where its last 60 s begin', () => {
@@ -114,8 +123,9 @@ test('each pace rule fails on its own, just past the margin', () => {
   assert.deepEqual(paceFails(pool([row('ar1', { motion: { gaps: [...fill(1185, 16.7), ...fill(15, 26.8)] } })]), controls), ['motion']);
   assert.deepEqual(paceFails(pool([row('ar1', { ticks: { longestGap: 251 } })]), controls), ['stops']);
   assert.deepEqual(paceFails(pool([row('ar1', { motion: { longestGap: 1001 } })]), controls), ['stops']);
-  const controlsCross = pool([row('control1', { motion: { longestGap: 1500 } })]);
+  const controlsCross = pool([row('control1', { ticks: { longestGap: 300 }, motion: { longestGap: 1500 } })]);
   assert.deepEqual(paceFails(pool([row('ar1', { motion: { longestGap: 1001 } })]), controlsCross), []);
+  assert.deepEqual(paceFails(pool([row('ar1', { ticks: { longestGap: 251 } })]), controlsCross), []);
 });
 
 test('a healthy series passes', () => {
@@ -127,7 +137,7 @@ test('a healthy series passes', () => {
 
 test('the camera fails (criterion 4) when AR will not start, the eye stops, freezes or is not back, or the page hides with the overlay', () => {
   const cases = [
-    [{ ar: { started: false } }, /ar3: AR did not start/],
+    [{ ar: { started: false } }, /^ar3: AR did not start beside the front camera in either order$/],
     [{ eye: { longestGap: 1000.1 } }, /ar3: the front camera stopped/],
     [{ eye: { facingMode: 'environment' } }, /ar3: the front camera stopped/],
     [{ eye: { state: 'ended' } }, /ar3: the front camera stopped/],
@@ -152,7 +162,7 @@ test('an overlay that was not granted is a setup failure, hidden or not', () => 
 test('the verdict waits for every run of the plan', () => {
   const rows = series();
   delete rows['stall-heavy'];
-  assert.equal(verdict(rows).outcome, 'incomplete');
+  assert.deepEqual(verdict(rows), { outcome: 'incomplete', why: [], arms: {} });
 });
 
 test('what criteria 4 and 5 do not decide goes to Fathom: a late pose, motion not back, a failed gate, a 5-minute run off pace', () => {
