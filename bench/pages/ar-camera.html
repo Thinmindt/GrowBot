@@ -22,7 +22,7 @@
   // The I/O for ar-camera.mjs: the front camera as the app opens and reads it, motion, the 40 ms
   // loop, requestAnimationFrame, the AR session, and the rows (this phone's storage, the server,
   // the copy button). Every run starts on a tap. See bench/README.md.
-  import { nextRun, nextDeadline, motionCounts, summarize, arChecks, verdict, OUTCOMES, stamp } from './ar-camera.mjs';
+  import { nextRun, startFailed, nextDeadline, motionCounts, summarize, arChecks, verdict, OUTCOMES, stamp } from './ar-camera.mjs';
 
   const params = new URLSearchParams(location.search);
   const opts = { secs: Number(params.get('secs')) || 25, stallMs: Number(params.get('stall')) || 30 };
@@ -33,6 +33,8 @@
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
   const rows = JSON.parse(localStorage.getItem(KEY)) ?? {};
+  // A row stored before its write was answered is never sent again.
+  for (const row of Object.values(rows)) row.post ??= 'no answer: the page reloaded before the server answered';
   const save = () => localStorage.setItem(KEY, JSON.stringify(rows));
   const version = await stamp(await Promise.all([location.pathname, './ar-camera.mjs'].map((url) => fetch(url).then((r) => r.text()))));
   const xrSupported = await navigator.xr.isSessionSupported('immersive-ar');
@@ -99,7 +101,14 @@
     eye.video.remove();
     eye = null;
   }
-  const eyeFrame = () => new Promise((resolve) => eye.video.requestVideoFrameCallback(resolve));
+  // The eye's next frame. An eye that sends none for 5 s is closed, so the retry opens it again.
+  async function eyeFrame() {
+    const frame = new Promise((resolve) => eye.video.requestVideoFrameCallback(resolve));
+    if ((await Promise.race([frame, sleep(5000)])) === undefined) {
+      closeEye();
+      throw new Error('the front camera sent no frame for 5 s');
+    }
+  }
 
   // Both of the app's reads of the eye: 48x36 pixels (and FaceDetector, where there is one) every
   // 250 ms (next.html:9672, :9682, :9684), and a 320-wide JPEG every 2.5 s (:9877, :9981-9986).
@@ -150,18 +159,27 @@
     earOn = true;
   }
 
-  // An immersive-ar session with the page as its overlay; t0 is when requestSession resolved.
+  // An immersive-ar session with the page as its overlay. t0 is when requestSession resolved; the
+  // recording and the wait for the session's end start there, and a later step that throws ends it.
   const gl = $('gl').getContext('webgl', { xrCompatible: true });
   async function startAR() {
     const session = await navigator.xr.requestSession('immersive-ar', { optionalFeatures: ['dom-overlay'], domOverlay: { root: document.documentElement } });
     const t0 = now();
-    session.updateRenderState({ baseLayer: new XRWebGLLayer(session, gl) });
-    return { session, t0, space: await session.requestReferenceSpace('local') };
+    begin(t0);
+    const ended = new Promise((resolve) => session.addEventListener('end', () => resolve(now())));
+    try {
+      session.updateRenderState({ baseLayer: new XRWebGLLayer(session, gl) });
+      return { session, t0, ended, space: await session.requestReferenceSpace('local') };
+    } catch (err) {
+      session.end();
+      throw err;
+    }
   }
 
-  // Records every stream from t0 for the run's length, with the stall load in the stall runs.
-  async function record(run, t0) {
-    rec = { t0, ticks: [], motion: [], raf: [], eye: [], events: [], faces: 0, jpegs: 0 };
+  // Records every stream from t0 (begin) to the run's end, with the stall load in the stall runs.
+  const begin = (t0) => { rec = { t0, ticks: [], motion: [], raf: [], eye: [], events: [], faces: 0, jpegs: 0 }; };
+  async function record(run) {
+    const { t0 } = rec;
     const stall = run.stall && setInterval(() => {
       const until = now() + run.stall.ms;
       while (now() < until);
@@ -195,17 +213,13 @@
       xr = await startAR();
       if (order === 'eye-last') await openEye();
     } catch (err) {
+      rec = null;
       xr?.session.end();
-      errors.push({ order, error: `${err.name}: ${err.message}` });
-      if (order === 'eye-first') {
-        order = 'eye-last';
-        return null;
-      }
-      const failed = { ar: { started: false, errors } };
-      errors = [];
-      return failed;
+      const failed = startFailed(order, errors, `${err.name}: ${err.message}`);
+      ({ order, errors } = failed);
+      return failed.row; // null: tap to try the other order
     }
-    const { session, t0, space } = xr;
+    const { session, t0, space, ended } = xr;
     const ar = { started: true, order, errors, tapToSession: Math.round(t0 - tap), overlay: session.domOverlayState?.type ?? null, xrFrames: 0, posedFrames: 0, firstRealPose: null };
     errors = [];
     session.requestAnimationFrame(function onFrame(time, frame) {
@@ -220,8 +234,8 @@
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
     });
-    const ended = new Promise((resolve) => session.addEventListener('end', () => resolve(now())));
-    const measured = await record(run, t0);
+    const measured = await record(run);
+    ar.endAsked = Math.round(now() - t0);
     session.end();
     const endedAt = await ended;
     ar.endedAt = Math.round(endedAt - t0);
@@ -234,12 +248,13 @@
   async function controlRun(run) {
     if (!eye) await openEye();
     await eyeFrame();
-    return record(run, now());
+    begin(now());
+    return record(run);
   }
 
   async function post(row) {
     try {
-      const res = await fetch('/results', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify([row]) });
+      const res = await fetch('/results', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify([row]), signal: AbortSignal.timeout(30000) });
       return res.status;
     } catch (err) {
       return `no answer: ${err.message}`;
@@ -260,8 +275,7 @@
       if (!measured) return show('AR did not start beside the front camera. Tap to try the other order: camera off, AR, then the camera.');
       const row = { id: run.id, arm: run.arm, secs: run.secs, stall: run.stall, light: run.light, version, xrSupported, ear: EAR, at: new Date().toISOString(), ...measured };
       rows[run.id] = row;
-      save();
-      show();
+      save(); // Start stays off until the server answers, so nothing of this lands in the next run
       row.post = await post(row);
       save();
       show();
@@ -292,7 +306,7 @@
     return `${run.arm === 'ar' ? 'AR' : 'no AR'}${run.light ? ', getViewerPose only' : ''}, ${run.secs} s`;
   }
   function line(row) {
-    const server = row.post === undefined ? 'server: sending' : `server: ${row.post}${row.post >= 200 && row.post < 300 ? ' (2xx, saved)' : ' (not saved: use Copy rows)'}`;
+    const server = `server: ${row.post}${row.post >= 200 && row.post < 300 ? ' (2xx, saved)' : ' (not saved: use Copy rows)'}`;
     if (row.ar && !row.ar.started) return `${row.id}: AR did not start (${row.ar.errors.map((e) => e.error).join('; ')}); ${server}`;
     const ar = row.ar ? ` pose ${row.ar.firstRealPose} ms, overlay ${row.ar.overlay}, eye back ${arChecks(row).eyeBack},` : '';
     return `${row.id}:${ar} eye gap ${row.eye.longestGap} ms, ticks ${row.ticks.rate}/s p99 ${row.ticks.p99} ms, motion p99 ${row.motion.p99} ms, rAF ${row.raf.fps}/s; ${server}`;

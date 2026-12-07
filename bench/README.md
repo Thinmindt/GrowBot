@@ -96,7 +96,8 @@ that walks with the ear on). It connects to no robot.
    then asks for; or rows to send to Fathom, with the reason.
 
 Two options, for reruns the verdict asks for: `?secs=40` makes the 25 s runs longer, and
-`?stall=35` raises the light stall (keep it under 40 ms).
+`?stall=35` raises the light stall (keep it under 40 ms). Open the address with the option, tap
+**Start over**, and run the series again: the page never reruns a run whose row it already holds.
 
 How the runs are judged is in [ar-camera.mjs](pages/ar-camera.mjs), with no I/O; the page does
 the camera, sensors, AR session and storage. Every window starts 5 s after the AR session starts,

@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import { plan, nextRun, nextDeadline, motionCounts, percentile, summarize, pool, paceFails, verdict, stamp } from './pages/ar-camera.mjs';
+import { plan, nextRun, nextDeadline, motionCounts, percentile, summarize, pool, paceFails, verdict, startFailed, stamp } from './pages/ar-camera.mjs';
 
 const fill = (n, value) => Array(n).fill(value);
 
@@ -19,7 +19,7 @@ function row(id, over = {}) {
     events: [],
   };
   if (/^(ar|long|light|warmup)/.test(id)) {
-    r.ar = { started: true, firstRealPose: 800, overlay: 'screen' };
+    r.ar = { started: true, firstRealPose: 800, overlay: 'screen', endAsked: 25000, endedAt: 25004 };
     r.after = { eyeState: 'live', eyeMuted: false, eyeAge: 30, motionAge: 20 };
   }
   for (const [key, value] of Object.entries(over)) r[key] = value?.constructor === Object ? { ...r[key], ...value } : value;
@@ -31,7 +31,7 @@ function series(over = {}) {
   const rows = Object.fromEntries(plan().filter((run) => !run.light).map((run) => [run.id, row(run.id)]));
   rows['stall-light'] = row('stall-light', { ticks: { lateness: [...fill(450, 1), ...fill(50, 25)] } });
   rows['stall-heavy'] = row('stall-heavy', { ticks: { lateness: [...fill(400, 1), ...fill(40, 60)] }, motion: { gaps: [...fill(1100, 16.7), ...fill(100, 70)] } });
-  rows.long = row('long', { windowMs: 295000, ticks: { lateness: fill(7375, 1), last60: 5875 }, motion: { gaps: fill(17700, 16.7), last60: 14100 } });
+  rows.long = row('long', { windowMs: 295000, ticks: { lateness: fill(7375, 1), last60: 5875, last60Gap: 41 }, motion: { gaps: fill(17700, 16.7), last60: 14100, last60Gap: 30 } });
   for (const [id, changes] of Object.entries(over)) rows[id] = row(id, changes);
   return rows;
 }
@@ -110,6 +110,8 @@ test('the 5-minute run marks where its last 60 s begin', () => {
   const s = summarize({ t0: 0, end: 300000, ticks: [[239000, 40, 1], [241000, 40, 1]], motion: [[239000, 16], [241000, 16]], raf: [], eye: [] });
   assert.equal(s.ticks.last60, 1);
   assert.equal(s.motion.last60, 1);
+  const ticks = summarize({ t0: 0, end: 300000, ticks: [[30000, 260, 1], [250000, 40, 1], [299990, 40, 1]], motion: [], raf: [], eye: [] }).ticks;
+  assert.deepEqual([ticks.longestGap, ticks.last60Gap], [260, 40]);
   assert.deepEqual(pool([{ ...s, windowMs: 295000 }], true).lateness, [1]);
 });
 
@@ -120,6 +122,7 @@ test('each pace rule fails on its own, just past the margin', () => {
   assert.deepEqual(paceFails(pool([row('ar1', { ticks: { lateness: fill(496, 1) } })]), controls), []);
   assert.deepEqual(paceFails(pool([row('ar1', late(11.1))]), controls), ['lateness']);
   assert.deepEqual(paceFails(pool([row('ar1', late(11))]), controls), []);
+  assert.deepEqual(paceFails(pool([row('ar1', late(20.1))]), pool([row('control1', late(10.1))])), [], 'exactly 10 ms in tenths is not over');
   assert.deepEqual(paceFails(pool([row('ar1', { motion: { gaps: [...fill(1185, 16.7), ...fill(15, 26.8)] } })]), controls), ['motion']);
   assert.deepEqual(paceFails(pool([row('ar1', { ticks: { longestGap: 251 } })]), controls), ['stops']);
   assert.deepEqual(paceFails(pool([row('ar1', { motion: { longestGap: 1001 } })]), controls), ['stops']);
@@ -170,16 +173,30 @@ test('what criteria 4 and 5 do not decide goes to Fathom: a late pose, motion no
     [{ ar2: { ar: { firstRealPose: 5001 } } }, /ar2: no real pose/],
     [{ ar2: { ar: { firstRealPose: null } } }, /ar2: no real pose/],
     [{ ar2: { after: { motionAge: 1000 } } }, /ar2: motion was not back/],
-    [{ control3: late(30) }, /controls 1, 3, 5 fail lateness/],
-    [{ 'stall-light': {} }, /light stall passed/],
+    [{ control3: late(30) }, /controls 1, 3, 5 fail lateness.*\?secs=40, tap Start over/],
+    [{ 'stall-light': {} }, /light stall passed.*\?stall=35 .*tap Start over/],
     [{ 'stall-heavy': { ticks: { lateness: [...fill(400, 1), ...fill(40, 60)] } } }, /heavy stall passed motion$/],
     [{ long: { windowMs: 295000, ticks: { lateness: [...fill(7345, 1), ...fill(30, 40)], last60: 5875 }, motion: { gaps: fill(17700, 16.7), last60: 14100 } } }, /last 60 s fail lateness/],
+    [{ long: { windowMs: 295000, ticks: { lateness: fill(7375, 1), last60: 5875, last60Gap: 260 }, motion: { gaps: fill(17700, 16.7), last60: 14100, last60Gap: 30 } } }, /last 60 s fail stops/],
+    [{ ar2: { ar: { endedAt: 3000 } } }, /ar2: the AR session ended before the run did/],
   ];
   for (const [changes, why] of cases) {
     const v = verdict(series(changes));
     assert.equal(v.outcome, 'fathom');
     assert.match(v.why.join(' | '), why);
   }
+});
+
+test('the 5-minute run is judged on its last 60 s for the stops too', () => {
+  const long = { windowMs: 295000, ticks: { lateness: fill(7375, 1), last60: 5875, longestGap: 260, last60Gap: 41 }, motion: { gaps: fill(17700, 16.7), last60: 14100, longestGap: 1500, last60Gap: 30 } };
+  assert.equal(verdict(series({ long })).outcome, 'pass');
+});
+
+test('AR that will not start beside the open eye gets one more tap in the other order, then a row', () => {
+  const first = { order: 'eye-first', error: 'NotSupportedError: no' };
+  assert.deepEqual(startFailed('eye-first', [], 'NotSupportedError: no'), { order: 'eye-last', errors: [first], row: null });
+  const second = { order: 'eye-last', error: 'NotReadableError: busy' };
+  assert.deepEqual(startFailed('eye-last', [first], 'NotReadableError: busy'), { order: 'eye-last', errors: [], row: { ar: { started: false, errors: [first, second] } } });
 });
 
 test('AR off pace with a sound gate asks for the getViewerPose-only rerun, whose miss decides', () => {
@@ -189,6 +206,8 @@ test('AR off pace with a sound gate asks for the getViewerPose-only rerun, whose
   const cases = [
     [late(21.1), 'camera', /still fails lateness by more than double/],
     [late(21), 'fathom', /misses lateness within double/],
+    [late(21.1), 'camera', /more than double/],
+    [{ ticks: { longestGap: 251 } }, 'fathom', /misses stops within double/],
     [{}, 'fathom', /rerun passed/],
   ];
   for (const [lightRun, outcome, why] of cases) {

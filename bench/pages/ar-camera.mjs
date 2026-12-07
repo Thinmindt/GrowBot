@@ -34,6 +34,15 @@ export function nextRun(rows, opts) {
   return plan(opts).find((run) => !rows[run.id] && (!run.light || outcome === 'light'));
 }
 
+// AR would not start (or the eye would not open beside it): the first time, one more tap tries the
+// other order, camera off, AR, then the camera (WebXR AR module issue 87), and the order stays for
+// the series; in that order too, the run's row says so, with both errors.
+export function startFailed(order, errors, error) {
+  const all = [...errors, { order, error }];
+  if (order === 'eye-first') return { order: 'eye-last', errors: all, row: null };
+  return { order, errors: [], row: { ar: { started: false, errors: all } } };
+}
+
 // The forward walk's 40 ms deadline chain (app/forward-walk.js:81): a tick 40 ms or more late re-anchors.
 export const nextDeadline = (prev, now) => (prev + 40 > now ? prev + 40 : now + 40);
 
@@ -78,6 +87,7 @@ export function summarize({ t0, end, ticks, motion, raf, eye }) {
   // Over the whole run, with the time since the last sample at the end, so a stream that stops still shows.
   const longestRunGap = (samples) => round1(max([...samples.map(([, gap]) => gap), end - (samples.at(-1)?.[0] ?? t0)]));
   const beforeLast60 = (samples) => samples.filter(([at]) => at < end - LAST_MS).length;
+  const last60Gap = (samples) => longestRunGap(samples.filter(([at]) => at >= end - LAST_MS));
   return {
     windowMs: end - from,
     ticks: {
@@ -88,8 +98,9 @@ export function summarize({ t0, end, ticks, motion, raf, eye }) {
       ...spread(lateness),
       over80: lateness.filter((late) => late > 80).length,
       longestGap: longestRunGap(ticks),
+      last60Gap: last60Gap(ticks),
     },
-    motion: { gaps: motionGaps, last60: beforeLast60(motionWin), ...spread(motionGaps), longestGap: longestRunGap(motion) },
+    motion: { gaps: motionGaps, last60: beforeLast60(motionWin), ...spread(motionGaps), longestGap: longestRunGap(motion), last60Gap: last60Gap(motion) },
     raf: { fps: round1(raf.filter(inWindow).length / secs), longestGap: round1(longestQuiet(raf.filter(inWindow), from, end)) },
     eye: {
       frames: eye.filter(inWindow).length,
@@ -106,15 +117,16 @@ export function pool(rows, last60) {
     lateness: rows.flatMap((r) => cut(r.ticks.lateness, r.ticks.last60)),
     motionGaps: rows.flatMap((r) => cut(r.motion.gaps, r.motion.last60)),
     ms: rows.reduce((sum, r) => sum + (last60 ? LAST_MS : r.windowMs), 0),
-    crossTick: rows.some((r) => r.ticks.longestGap > 250),
-    crossMotion: rows.some((r) => r.motion.longestGap > 1000),
+    crossTick: rows.some((r) => (last60 ? r.ticks.last60Gap : r.ticks.longestGap) > 250),
+    crossMotion: rows.some((r) => (last60 ? r.motion.last60Gap : r.motion.longestGap) > 1000),
   };
 }
 
 // Criterion 3's pace rules: the ones `test` fails against `control`.
 export function paceFails(test, control, margin = MARGIN) {
   const rate = (p) => p.lateness.length / p.ms;
-  const p99Over = (key) => percentile(test[key], 99) - percentile(control[key], 99) > margin.ms;
+  // In whole tenths of a millisecond, as the values are stored, so exactly the margin is not over it.
+  const p99Over = (key) => Math.round((percentile(test[key], 99) - percentile(control[key], 99)) * 10) > margin.ms * 10;
   const fails = [];
   if (rate(test) < rate(control) * (1 - margin.rate)) fails.push('rate');
   if (p99Over('lateness')) fails.push('lateness');
@@ -134,6 +146,7 @@ export function arChecks(row) {
     overlay: row.ar.overlay !== null,
     eyeBack: row.after.eyeState === 'live' && !row.after.eyeMuted && row.after.eyeAge < 1000,
     motionBack: row.after.motionAge < 1000,
+    held: row.ar.endedAt >= row.ar.endAsked,
   };
 }
 
@@ -144,10 +157,10 @@ const MISSED = {
   overlay: 'the overlay was not granted',
   pose: 'no real pose within 5 s',
   motionBack: 'motion was not back 5 s after AR ended',
+  held: 'the AR session ended before the run did',
 };
 
 export const OUTCOMES = {
-  incomplete: 'Runs still to do.',
   camera: '(b) fails on the camera (criterion 4): growbot-9 drops the open back camera, and distance in growbot-3 moves to an overhead camera.',
   setup: 'Setup failure: the overlay was not granted. Fix it and rerun (Start over).',
   light: 'Only pace failed, and the controls passed: tap for the rerun of the five AR runs with nothing but getViewerPose.',
@@ -156,7 +169,8 @@ export const OUTCOMES = {
 };
 
 /**
- * The verdict on (b), in criterion 4 and 5's order. outcome is a key of OUTCOMES; why says which
+ * The verdict on (b), in criterion 4 and 5's order. outcome is 'incomplete' until every run is in,
+ * then a key of OUTCOMES; why says which
  * runs and rules decided it; arms has each pool's rate and p50, p95, p99 and max, logged, not graded.
  */
 export function verdict(rows) {
@@ -181,15 +195,15 @@ export function verdict(rows) {
 
   const controls = pool(CONTROL.map((id) => rows[id]));
   const arms = { control: stats(controls), ar: stats(pool(AR.map((id) => rows[id]))), long: stats(pool([rows.long], true)) };
-  const notCovered = failing(['pose', 'motionBack']);
+  const notCovered = failing(['pose', 'motionBack', 'held']);
   if (notCovered.length) return decide('fathom', notCovered.map((line) => `${line} (no rule in criteria 4-5 decides this)`), arms);
 
   // The gate itself, before any pace verdict counts.
   const odd = pool(['control1', 'control3', 'control5'].map((id) => rows[id]));
   const sameArm = paceFails(odd, pool(['control2', 'control4'].map((id) => rows[id])));
-  if (sameArm.length) return decide('fathom', [`controls 1, 3, 5 fail ${sameArm.join(', ')} against controls 2, 4: make the runs longer (?secs=), with the same margin`], arms);
+  if (sameArm.length) return decide('fathom', [`controls 1, 3, 5 fail ${sameArm.join(', ')} against controls 2, 4: make the runs longer: open the page with ?secs=40, tap Start over, and run the series again; the margin stays`], arms);
   const light = paceFails(pool([rows['stall-light']]), controls);
-  if (!light.includes('lateness')) return decide('fathom', ['the light stall passed the lateness rule: raise it with ?stall= (under 40 ms); the 10 ms margin stays'], arms);
+  if (!light.includes('lateness')) return decide('fathom', ['the light stall passed the lateness rule: open the page with ?stall=35 (under 40 ms), tap Start over, and run the series again; the 10 ms margin stays'], arms);
   const heavy = paceFails(pool([rows['stall-heavy']]), controls);
   const heavyMissed = ['rate', 'lateness', 'motion'].filter((rule) => !heavy.includes(rule));
   if (heavyMissed.length) return decide('fathom', [`the heavy stall passed ${heavyMissed.join(', ')}`], arms);
@@ -199,7 +213,8 @@ export function verdict(rows) {
     if (LIGHT.some((id) => !rows[id])) return decide('light', [`the AR runs fail ${pace.join(', ')}`], arms);
     const lightPool = pool(LIGHT.map((id) => rows[id]));
     arms.light = stats(lightPool);
-    const beyond = paceFails(lightPool, controls, DOUBLE);
+    // Criterion 5 doubles the margin on lateness, motion gap and rate; a miss on the stops alone is Fathom's.
+    const beyond = paceFails(lightPool, controls, DOUBLE).filter((rule) => rule !== 'stops');
     if (beyond.length) return decide('camera', [`the getViewerPose-only rerun still fails ${beyond.join(', ')} by more than double the margin`], arms);
     const within = paceFails(lightPool, controls);
     if (within.length) return decide('fathom', [`the getViewerPose-only rerun misses ${within.join(', ')} within double the margin`], arms);
