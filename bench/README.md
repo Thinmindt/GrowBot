@@ -61,8 +61,10 @@ WantedBy=default.target
 ## What it logs
 
 One JSON line per request: method, URL, status, the Host and Origin it arrived with, and
-`forwardedFor`, the caller's tailnet address as Serve passes it in `X-Forwarded-For`. Nothing from
-the body. If the first request through Tailscale is refused as
+`forwardedFor`, the `X-Forwarded-For` header. Serve is expected to put the caller's tailnet address
+there (check it on the first real request). It is a claim, not proof: a process on the computer
+that reaches the port directly can send any value. Nothing from the body is logged. A page that
+fails to read logs a `read failed:` line instead. If the first request through Tailscale is refused as
 `Forbidden host`, the logged `host` shows what Serve passed on.
 
 ## Tests

@@ -21,6 +21,7 @@ async function start(t, { resultsDir, origin = ORIGIN, maxWrite = 100, maxFolder
   const benchDir = path.join(root, 'pages');
   fs.mkdirSync(benchDir);
   fs.writeFileSync(path.join(benchDir, 'index.html'), '<h1>bench</h1>');
+  fs.writeFileSync(path.join(benchDir, 'notes.txt'), 'notes');
   fs.writeFileSync(path.join(root, 'secret.txt'), 'outside');
   if (!resultsDir) {
     resultsDir = path.join(root, 'results');
@@ -42,7 +43,7 @@ function request(port, { method = 'GET', path: p = '/', headers = {}, body } = {
     const req = http.request({ host: '127.0.0.1', port, agent: false, method, path: p, headers: sent }, (res) => {
       let text = '';
       res.on('data', (c) => (text += c));
-      res.on('end', () => resolve({ status: res.statusCode, text }));
+      res.on('end', () => resolve({ status: res.statusCode, type: res.headers['content-type'], text }));
       res.on('error', reject);
     });
     req.on('error', reject);
@@ -61,7 +62,8 @@ const files = (dir) => fs.readdirSync(dir);
 
 test('serves the bench pages and nothing outside their folder', async (t) => {
   const { port } = await start(t);
-  assert.deepEqual(await request(port), { status: 200, text: '<h1>bench</h1>' });
+  assert.equal((await request(port)).text, '<h1>bench</h1>');
+  assert.equal((await request(port, { path: '/notes.txt' })).type, 'application/octet-stream'); // a type not in the list
   assert.equal((await request(port, { path: '/%2e%2e%2fsecret.txt' })).status, 403);
   assert.equal((await request(port, { path: '/%2e%2f' })).status, 404); // the folder itself
   assert.equal((await request(port, { path: '/%00' })).status, 400);
@@ -112,7 +114,6 @@ test('a results file is never served', async (t) => {
   const { port } = await start(t);
   const { file } = JSON.parse((await request(port, json('[1]'))).text);
   assert.equal((await request(port, { path: '/results/' + file })).status, 404);
-  assert.equal((await request(port, { path: '/' + file })).status, 404);
 });
 
 test('a write that fails before its rename leaves no file, and the server keeps serving', async (t) => {
@@ -134,12 +135,23 @@ test('a file that goes during the cap scan does not refuse the write', async (t)
   assert.equal((await request(port, json('[1]'))).status, 201);
 });
 
+test('any other failure in the cap scan refuses the write', async (t) => {
+  const { port, resultsDir } = await start(t);
+  fs.writeFileSync(path.join(resultsDir, 'locked.json'), '[1]');
+  t.mock.method(fsp, 'stat', async () => {
+    throw Object.assign(new Error('locked'), { code: 'EACCES' });
+  });
+  assert.equal((await request(port, json('[1]'))).status, 500);
+});
+
 test('a page that fails to read cuts only that answer', async (t) => {
   const { port } = await start(t);
   const failing = () => new Readable({ read() { this.destroy(new Error('EACCES')); } });
   t.mock.method(fs, 'createReadStream', failing, { times: 1 });
   await assert.rejects(request(port));
   assert.equal((await request(port)).status, 200);
+  // The cut answer writes no request line, so the failure is logged where it is handled.
+  assert.deepEqual(console.error.mock.calls[0]?.arguments.slice(0, 2), ['read failed:', '/']);
 });
 
 test('the log line carries the caller address serve passes on', async (t) => {

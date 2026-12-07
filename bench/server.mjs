@@ -78,12 +78,15 @@ function serveStatic(res, pathname, benchDir) {
   fs.stat(resolved, (err, stat) => {
     if (err || !stat.isFile()) return send(res, 404, 'Not found');
     res.writeHead(200, {
-      'Content-Type': MIME[path.extname(resolved).toLowerCase()] || 'application/octet-stream',
+      'Content-Type': MIME[path.extname(resolved)] || 'application/octet-stream',
       'Content-Length': stat.size,
       'Cache-Control': 'no-store',
     });
-    // pipeline closes the file and the answer together if either fails.
-    pipeline(fs.createReadStream(resolved), res, () => {});
+    // pipeline closes the file and the answer together if either fails. A cut answer
+    // writes no request line, so the failure is logged here.
+    pipeline(fs.createReadStream(resolved), res, (err) => {
+      if (err) console.error('read failed:', pathname, err.message);
+    });
   });
 }
 
@@ -124,7 +127,8 @@ export function createBenchServer({ benchDir, resultsDir, origin, maxWrite = MAX
     const host = req.headers.host;
     const origin = req.headers.origin;
     // One line per request: what serve passed on, so the guard can be checked against real traffic.
-    // Behind serve the socket is always 127.0.0.1; the caller's tailnet address is in X-Forwarded-For.
+    // Behind serve the socket is always 127.0.0.1. Serve is expected to put the caller's tailnet
+    // address in X-Forwarded-For (unconfirmed until the first real request); a local process can set it too.
     res.on('finish', () => {
       const forwardedFor = req.headers['x-forwarded-for'];
       console.log(JSON.stringify({ method: req.method, url: req.url, status: res.statusCode, host, origin, forwardedFor }));
