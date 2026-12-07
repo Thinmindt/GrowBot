@@ -180,7 +180,8 @@ export function posedPart(row) {
   return {
     windowMs: row.posed.ms,
     ticks: { lateness: pick(row.ticks.lateness, row.posed.ticks), longestGap: max(ticks) },
-    motion: { gaps: motion, longestGap: max(motion) },
+    // No motion sample in the posed time: the stream stopped for all of it.
+    motion: { gaps: motion, longestGap: motion.length ? max(motion) : row.posed.ms },
   };
 }
 
@@ -285,6 +286,11 @@ export function verdict(rows) {
 function stats(p) {
   return { rate: round1(p.lateness.length / (p.ms / 1000)), lateness: spread(p.lateness), motionGaps: spread(p.motionGaps) };
 }
+
+// Each version's rows on the phone are under ROWS + its version. growbot-13's rows, under the same
+// name with no colon and no version, are not this page's to clear.
+export const ROWS = 'growbot-bench:ar-camera:';
+export const ownRows = (keys) => keys.filter((key) => key.startsWith(ROWS));
 
 // The version stamp: the first 12 hex digits of the SHA-256 of the page and this module, in that order.
 export async function stamp(texts) {

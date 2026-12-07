@@ -112,7 +112,9 @@ is saved on the phone (it survives a reload; each version keeps its own rows) an
 results folder; the rows list shows the server's answer per row and any flag. **Copy rows** copies
 them all, for any row the server did not save. **Start over** clears the rows of every version of
 this page on the phone; the server's files stay. growbot-13's rows, saved under the key with no
-version, are not touched.
+version, are not touched. The page shows and copies only its own version's rows, so before a new
+version is served, check that every row says the server saved it, or tap **Copy rows**: a later
+Start over clears an older version's unsaved rows with the rest.
 
 The results folder holds every version's rows, growbot-13's (`8f7ec35ebadd`) among them, and some
 ids repeat across versions. Select a series by `version` and grade each run by `key`: a flagged
@@ -121,8 +123,9 @@ first try keeps its `id`, and its graded rerun is saved under `<id>-rerun`.
 The verdict, in this order:
 
 - To Fathom, with the reason, when the bench cannot decide: a run flagged twice; a nudge not
-  flagged for motion; an AR run whose front camera stopped or was not back, whose overlay was not
-  granted, that hid, or whose session ended early; a tracked run with no real pose within 5 s; the
+  flagged for motion; an AR run whose front camera stopped or was not back, whose motion was not
+  back 5 s after AR ended, whose overlay was not granted, that hid, or whose session ended early; a
+  tracked run with no real pose within 5 s, or none in its graded window; the
   controls failing their same-arm check; a stall run the pace rules missed; a pose of any kind with
   the lens capped; a covered run with both reads on that did not stall at every JPEG read (a tick
   more than 20 ms late within 150 ms of the read's start) or did not fail pace.

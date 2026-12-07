@@ -23,7 +23,7 @@
   // step times, motion, the 40 ms loop, requestAnimationFrame, the AR session and its poses, and
   // the rows (this phone's storage, the server, the copy button). Every run starts on a tap. See
   // bench/README.md.
-  import { nextRun, nextDeadline, motionCounts, summarize, verdict, OUTCOMES, HOLD, stamp } from './ar-camera.mjs';
+  import { nextRun, nextDeadline, motionCounts, summarize, verdict, OUTCOMES, HOLD, ROWS, ownRows, stamp } from './ar-camera.mjs';
 
   const params = new URLSearchParams(location.search);
   const opts = { secs: Number(params.get('secs')) || 60, stallMs: Number(params.get('stall')) || 30 };
@@ -33,7 +33,7 @@
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
   const version = await stamp(await Promise.all([location.pathname, './ar-camera.mjs'].map((url) => fetch(url).then((r) => r.text()))));
-  const KEY = `growbot-bench:ar-camera:${version}`; // each version keeps its own rows, so no run is pooled across versions
+  const KEY = `${ROWS}${version}`; // each version keeps its own rows, so no run is pooled across versions
   const rows = JSON.parse(localStorage.getItem(KEY)) ?? {};
   // A row stored before its write was answered is never sent again.
   for (const row of Object.values(rows)) row.post ??= 'no answer: the page reloaded before the server answered';
@@ -287,8 +287,7 @@
   $('restart').onclick = () => {
     if (!confirm("Clear this page's rows of every version on this phone and start over?")) return;
     // Every version's rows, not only this one's: old versions' rows would fill the phone's storage.
-    // growbot-13's rows, under the key with no version, stay.
-    Object.keys(localStorage).filter((k) => k.startsWith('growbot-bench:ar-camera:')).forEach((k) => localStorage.removeItem(k));
+    ownRows(Object.keys(localStorage)).forEach((key) => localStorage.removeItem(key));
     location.reload();
   };
 

@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import { plan, nextRun, nextDeadline, motionCounts, percentile, summarize, pool, paceFails, verdict, OUTCOMES, stamp } from './pages/ar-camera.mjs';
+import { plan, nextRun, nextDeadline, motionCounts, percentile, summarize, pool, paceFails, verdict, OUTCOMES, ownRows, stamp } from './pages/ar-camera.mjs';
 import { MAX_WRITE } from './server.mjs';
 
 const fill = (n, value) => Array(n).fill(value);
@@ -261,6 +261,8 @@ test('what the bench cannot decide goes to Fathom, each gate before the pace ver
     [{ 'covered-on': { readLog: { judged: 22, stalled: 22 } } }, /stalled at 22 of 22 JPEG reads and failed no pace rule/],
     [{ 'covered-on': { ...late(60), readLog: { judged: 0, stalled: 0 } } }, /stalled at 0 of 0 JPEG reads/],
     [{ long: { ...late(30), windowMs: 55000 } }, /covered-no-jpeg, covered-no-small, covered-off kept pace, but the 5-minute run's posed time fails lateness/],
+    // Posed time and ticks, but no motion sample while posed: the stream stopped, as long as the posed time.
+    [{ long: { posed: { changes: [[800, true]], ms: 55000, ticks: [[0, 1375]], motion: [] } } }, /the 5-minute run's posed time fails stops/],
   ];
   for (const [changes, reason] of cases) {
     const v = verdict(series(changes));
@@ -277,6 +279,10 @@ test("the 5-minute run is graded on its posed time; a pose lost while mounted is
   assert.match(why(v), /growbot-8 finding, not a \(b\) fail: the mounted 5-minute run lost its pose 1 time\(s\), at 125000 ms/);
   assert.equal(v.arms.long.lateness.p99, 60);
   assert.equal(v.arms['long, posed'].lateness.p99, 1);
+});
+
+test("Start over clears every version's rows of this page, and not growbot-13's unversioned key", () => {
+  assert.deepEqual(ownRows(['growbot-bench:ar-camera:000000000000', 'growbot-bench:ar-camera', 'other-page']), ['growbot-bench:ar-camera:000000000000']);
 });
 
 test('the version stamp is the SHA-256 of the page and the module, as the README checks it', async () => {
