@@ -70,36 +70,66 @@ fails to read logs a `read failed:` line instead. If the first request through T
 
 ## Bench pages
 
-### AR beside the front camera: `/ar-camera.html`
+### The camera read while AR has no pose: `/ar-camera.html`
 
-Can Chrome on the phone run an `immersive-ar` session (which tracks with the back camera) while the
-page keeps the front camera open, and stay visible and on pace? The page copies what the GrowBot
-app does to keep a walk alive: the front camera at about 320x240 with both of the app's reads of
-it, `devicemotion` with the walk's finite check, the walk's 40 ms deadline loop, a
+The first version of this page (`8f7ec35ebadd`, at commit `ba2e836`) showed that Chrome on the
+phone runs an `immersive-ar` session (which tracks with the back camera) beside the page's own
+front camera, on pace while AR tracks. While AR had no pose, the page's 2.5 s camera read stalled
+the walk's tick. This version finds which step of the read stalls, and whether skipping a read
+removes the stall.
+
+The page copies what the GrowBot app does to keep a walk alive: the front camera at about 320x240
+with both of the app's reads of it (a 48x36 read every 250 ms, a 320-wide JPEG every 2.5 s),
+`devicemotion` with the walk's finite check, the walk's 40 ms deadline loop, a
 `requestAnimationFrame` loop and a wake lock (`?ear=1` adds the microphone and its tap, for a robot
-that walks with the ear on). It connects to no robot.
+that walks with the ear on). It connects to no robot. Each row also logs:
 
-1. Hold the phone out of the case, screen toward you, back camera on a room with some texture
-   (AR needs something to track). Keep the page in front the whole time.
-2. Open `https://<machine>.<tailnet>.ts.net/ar-camera.html` in Chrome. The top line shows the
-   version and whether `immersive-ar` is supported.
-3. Tap **Start**, allow the camera, then tap once for each run when the page asks. About 11
-   minutes of runs: a warm-up with AR, five AR runs alternating with five without (25 s each),
-   two runs without AR that load the page on purpose (a 30 ms stall every 210 ms, a 60 ms stall
-   every 500 ms), and one 5-minute AR run. If AR will not start beside the front camera, the page
-   asks for one more tap and tries the other order: camera off, AR, then the camera.
-4. Each run's row is saved on the phone (it survives a reload) and sent to the results folder; the
-   rows list shows the server's answer per row. **Copy rows** copies them all, for any row the
-   server did not save. **Start over** clears the phone's rows; the server's files stay.
-5. At the end the page shows the verdict: (b) passes; fails on the camera; a setup failure (the
-   overlay was not granted); a rerun of the AR runs with a lighter XR callback, which the page
-   then asks for; or rows to send to Fathom, with the reason.
+- each read's start and step times: canvas reset, `drawImage` and `toDataURL` for the JPEG;
+  `drawImage`, `getImageData` and the `FaceDetector` call (null where the browser has none) for
+  the small read, with its brightness;
+- the hold: the run's peak rotation rate, how far gravity's direction moved, and the dimmest small
+  read. A row past a threshold (5 deg/s, 3 degrees, brightness under 20 of 255; on screen, and set
+  in the module before the series) is flagged, kept ungraded and run once more. A rerun flagged
+  too ends the series: the setup is off;
+- real and emulated poses counted apart, and the time of each pose lost and regained.
 
-Two options, for reruns the verdict asks for: `?secs=` sets the run length (25 s unless given,
-for example `?secs=40`), and `?stall=` the light stall (30 ms unless given, for example
-`?stall=35`; keep it under 40 ms). The verdict names the value to beat. Open the address with the
-option, tap **Start over**, and run the series again: the page never reruns a run whose row it
-already holds.
+The series, about 17 minutes, one tap a run, the phone on a mount in one spot with the room lamps on:
+
+1. **nudge**, 20 s, no AR: nudge the phone once, about 10 s after the tap. Ungraded; it must be
+   flagged for motion, or the thresholds would miss handling.
+2. Four AR runs with the back lens capped, 60 s each: both reads on (the positive control), the
+   JPEG read off, the small read off, both off.
+3. **textured-off**, 60 s: AR with the back lens uncapped, facing a textured scene, both reads off
+   (tracked AR's own baseline, logged, not graded).
+4. Five runs without AR (60 s each), the controls; then the two stall runs without AR that show the
+   bench catches a known load (25 s each: a 30 ms stall every 210 ms, a 60 ms stall every 500 ms).
+5. **long**, 5 minutes: AR uncapped, facing the textured scene, both reads on.
+
+Open `https://<machine>.<tailnet>.ts.net/ar-camera.html` in Chrome. The top line shows the version,
+whether `immersive-ar` is supported, and the hold thresholds. Tap **Start**, allow the camera, then
+tap once for each run; the status line names the next run and how to set up for it. Each run's row
+is saved on the phone (it survives a reload; each version keeps its own rows) and sent to the
+results folder; the rows list shows the server's answer per row and any flag. **Copy rows** copies
+them all, for any row the server did not save. **Start over** clears this version's rows on the
+phone; the server's files stay.
+
+The verdict, in this order:
+
+- To Fathom, with the reason, when the bench cannot decide: a run flagged twice; a nudge not
+  flagged for motion; an AR run whose front camera stopped or was not back, whose overlay was not
+  granted, that hid, or whose session ended early; a tracked run with no real pose within 5 s; the
+  controls failing their same-arm check; a stall run the pace rules missed; a pose of any kind with
+  the lens capped; a covered run with both reads on that did not stall at every JPEG read (a tick
+  more than 20 ms late within 150 ms of the read's start) or did not fail pace.
+- **(b) fails** when none of the covered runs with a read off keeps pace against the controls.
+- **(b) passes** when one does, stated with its cost: the eye's reads skipped while AR has no pose.
+  Unless the 5-minute run's time with a real pose fails pace against the controls, which goes to
+  Fathom. A pose lost in the 5-minute run is listed as a finding for growbot-8, not a fail.
+
+Two options, for reruns the verdict asks for: `?secs=` sets the 60 s run length (for example
+`?secs=90`), and `?stall=` the light stall (30 ms unless given, for example `?stall=35`; keep it
+under 40 ms). The verdict names the value to beat. Open the address with the option, tap **Start
+over**, and run the series again: the page never reruns a run whose row it already holds.
 
 How the runs are judged is in [ar-camera.mjs](pages/ar-camera.mjs), with no I/O; the page does
 the camera, sensors, AR session and storage. Every window starts 5 s after the AR session starts,
