@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GrowBot bench: post test</title>
+<h1>Bench: post test</h1>
+<p>Sends one test row to this server's results folder and shows the answer.</p>
+<button id="send">Send a test row</button>
+<p id="out"></p>
+<script>
+  document.getElementById('send').onclick = async () => {
+    const out = document.getElementById('out');
+    const rows = [{ kind: 'post-test', sentAt: new Date().toISOString() }];
+    try {
+      const res = await fetch('/results', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(rows),
+      });
+      out.textContent = (res.ok ? 'Saved, ' : 'Refused, ') + res.status + ': ' + (await res.text());
+    } catch (err) {
+      out.textContent = 'No answer: ' + err.message;
+    }
+  };
+</script>
