@@ -127,6 +127,8 @@ export function summarize({ t0, end, ticks, motion, raf, eye, jpeg, small, poses
   // The spans with a real pose, inside the window.
   const spans = poses.flatMap(([at, real], i) => (real ? [[Math.max(at, from), Math.min(poses[i + 1]?.[0] ?? end, end)]] : [])).filter(([a, b]) => b > a);
   const rel = (at) => round1(at - t0);
+  // The longest stretch with no sample inside any posed span, counted to the span's edges.
+  const posedQuiet = (times) => round1(max(spans.map(([a, b]) => longestQuiet(times.filter((at) => at >= a && at < b), a, b))));
   return {
     windowMs: end - from,
     ticks: {
@@ -151,6 +153,7 @@ export function summarize({ t0, end, ticks, motion, raf, eye, jpeg, small, poses
       ms: round1(spans.reduce((sum, [a, b]) => sum + b - a, 0)),
       ticks: ranges(tickWin.map(([at]) => at), spans),
       motion: ranges(motionWin.map(([at]) => at), spans),
+      quiet: { ticks: posedQuiet(tickWin.map(([at]) => at)), motion: posedQuiet(motionWin.map(([at]) => at)) },
     },
     raf: { fps: round1(raf.filter(inWindow).length / secs), longestGap: round1(longestQuiet(raf.filter(inWindow), from, end)) },
     eye: {
@@ -175,13 +178,10 @@ export function pool(rows) {
 // A run cut to its time with a real pose, in the shape pool reads.
 export function posedPart(row) {
   const pick = (values, spans) => spans.flatMap(([a, b]) => values.slice(a, b));
-  const ticks = pick(row.ticks.gaps, row.posed.ticks);
-  const motion = pick(row.motion.gaps, row.posed.motion);
   return {
     windowMs: row.posed.ms,
-    ticks: { lateness: pick(row.ticks.lateness, row.posed.ticks), longestGap: max(ticks) },
-    // No motion sample in the posed time: the stream stopped for all of it.
-    motion: { gaps: motion, longestGap: motion.length ? max(motion) : row.posed.ms },
+    ticks: { lateness: pick(row.ticks.lateness, row.posed.ticks), longestGap: row.posed.quiet.ticks },
+    motion: { gaps: pick(row.motion.gaps, row.posed.motion), longestGap: row.posed.quiet.motion },
   };
 }
 

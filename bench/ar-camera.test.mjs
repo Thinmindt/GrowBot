@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import { plan, nextRun, nextDeadline, motionCounts, percentile, summarize, pool, paceFails, verdict, OUTCOMES, ownRows, stamp } from './pages/ar-camera.mjs';
+import { plan, nextRun, nextDeadline, motionCounts, percentile, summarize, pool, posedPart, paceFails, verdict, OUTCOMES, ownRows, stamp } from './pages/ar-camera.mjs';
 import { MAX_WRITE } from './server.mjs';
 
 const fill = (n, value) => Array(n).fill(value);
@@ -33,7 +33,7 @@ function row(key, over = {}) {
   }
   if (TRACKED.includes(r.id)) {
     r.ar.realFrames = 1600;
-    r.posed = { changes: [[800, true]], ms: 55000, ticks: [[0, 1375]], motion: [[0, 3300]] };
+    r.posed = { changes: [[800, true]], ms: 55000, ticks: [[0, 1375]], motion: [[0, 3300]], quiet: { ticks: 41, motion: 30 } };
   }
   for (const [field, value] of Object.entries(over)) r[field] = value?.constructor === Object ? { ...r[field], ...value } : value;
   return r;
@@ -179,7 +179,21 @@ test('pose changes are logged from t0, and the time with a real pose is kept as 
     ms: 12000,
     ticks: [[0, 3], [3, 4]],
     motion: [[0, 2], [2, 2]],
+    quiet: { ticks: 7960, motion: 8000 },
   }, 'a pose gained and lost before the window adds no time, and one lost after the run ends counts to the end');
+});
+
+test('the posed grade counts a stream that stops before a posed stretch ends, to that end', () => {
+  const every = (step, from, to) => Array.from({ length: Math.floor((to - from) / step) }, (_, i) => from + i * step);
+  const grade = (motion, poses, ticksTo = 60000) => {
+    const s = summarize({ ...quiet, t0: 0, end: 60000, ticks: every(40, 0, ticksTo).map((at) => [at, 40, 1]), motion: motion.map(still), poses });
+    return paceFails(pool([posedPart(s)]), pool([row('control1')]));
+  };
+  assert.ok(grade(every(16.7, 0, 60000), [[0, true]], 59000).includes('stops'), 'ticks stopped for the last second');
+  assert.deepEqual(grade(every(16.7, 0, 60000), [[0, true]]), [], 'a steady stream keeps pace');
+  assert.deepEqual(grade(every(16.7, 0, 30000), [[0, true]]), ['stops'], 'stopped at 30 s, through the run end');
+  assert.deepEqual(grade([...every(16.7, 0, 30000), ...every(16.7, 45000, 60000)], [[0, true], [40000, false]]), ['stops'], 'stopped at 30 s, through the pose lost at 40 s');
+  assert.deepEqual(grade([], [[0, true]]), ['stops'], 'no motion sample while posed');
 });
 
 test("the 5-minute run's row fits one write to the server", () => {
@@ -261,8 +275,6 @@ test('what the bench cannot decide goes to Fathom, each gate before the pace ver
     [{ 'covered-on': { readLog: { judged: 22, stalled: 22 } } }, /stalled at 22 of 22 JPEG reads and failed no pace rule/],
     [{ 'covered-on': { ...late(60), readLog: { judged: 0, stalled: 0 } } }, /stalled at 0 of 0 JPEG reads/],
     [{ long: { ...late(30), windowMs: 55000 } }, /covered-no-jpeg, covered-no-small, covered-off kept pace, but the 5-minute run's posed time fails lateness/],
-    // Posed time and ticks, but no motion sample while posed: the stream stopped, as long as the posed time.
-    [{ long: { posed: { changes: [[800, true]], ms: 55000, ticks: [[0, 1375]], motion: [] } } }, /the 5-minute run's posed time fails stops/],
   ];
   for (const [changes, reason] of cases) {
     const v = verdict(series(changes));
