@@ -4,8 +4,8 @@ A small server for bench pages: test pages the robot's phone opens over HTTPS on
 network, whose results land straight in a folder on your computer. [server.mjs](server.mjs) has no
 dependencies (Node 18+).
 
-- It serves the files in `bench/pages/` (`/` is `index.html`). The page there now sends one test
-  row and shows the server's answer.
+- It serves the files in `bench/pages/` (`/` is `index.html`). The page there sends one test
+  row and shows the server's answer. The bench pages are listed under [Bench pages](#bench-pages).
 - It takes one write: `POST /results` with a run's rows as JSON. Each write becomes a new file in
   the results folder, named by the server (`<time>-<random>.json`), written under a temporary
   name and then renamed.
@@ -68,8 +68,47 @@ that reaches the port directly can send any value. Nothing from the body is logg
 fails to read logs a `read failed:` line instead. If the first request through Tailscale is refused as
 `Forbidden host`, the logged `host` shows what Serve passed on.
 
+## Bench pages
+
+### AR beside the front camera: `/ar-camera.html`
+
+Can Chrome on the phone run an `immersive-ar` session (which tracks with the back camera) while the
+page keeps the front camera open, and stay visible and on pace? The page copies what the GrowBot
+app does to keep a walk alive: the front camera at about 320x240 with both of the app's reads of
+it, `devicemotion` with the walk's finite check, the walk's 40 ms deadline loop, a
+`requestAnimationFrame` loop and a wake lock (`?ear=1` adds the microphone and its tap, for a robot
+that walks with the ear on). It connects to no robot.
+
+1. Hold the phone out of the case, screen toward you, back camera on a room with some texture
+   (AR needs something to track). Keep the page in front the whole time.
+2. Open `https://<machine>.<tailnet>.ts.net/ar-camera.html` in Chrome. The top line shows the
+   version and whether `immersive-ar` is supported.
+3. Tap **Start**, allow the camera, then tap once for each run when the page asks. About 11
+   minutes of runs: a warm-up with AR, five AR runs alternating with five without (25 s each),
+   two runs without AR that load the page on purpose (a 30 ms stall every 210 ms, a 60 ms stall
+   every 500 ms), and one 5-minute AR run. If AR will not start beside the front camera, the page
+   asks for one more tap and tries the other order: camera off, AR, then the camera.
+4. Each run's row is saved on the phone (it survives a reload) and sent to the results folder; the
+   rows list shows the server's answer per row. **Copy rows** copies them all, for any row the
+   server did not save. **Start over** clears the phone's rows; the server's files stay.
+5. At the end the page shows the verdict: (b) passes; fails on the camera; a setup failure (the
+   overlay was not granted); a rerun of the AR runs with a lighter XR callback, which the page
+   then asks for; or rows to send to Fathom, with the reason.
+
+Two options, for reruns the verdict asks for: `?secs=40` makes the 25 s runs longer, and
+`?stall=35` raises the light stall (keep it under 40 ms).
+
+How the runs are judged is in [ar-camera.mjs](pages/ar-camera.mjs), with no I/O; the page does
+the camera, sensors, AR session and storage. Every window starts 5 s after the AR session starts,
+or 5 s after the tap without AR. The version on screen and in each row is the start of the
+SHA-256 of the page and the module:
+
+```bash
+cat bench/pages/ar-camera.html bench/pages/ar-camera.mjs | sha256sum | cut -c1-12
+```
+
 ## Tests
 
 ```bash
-node --test bench/server.test.mjs
+node --test bench/*.test.mjs
 ```
