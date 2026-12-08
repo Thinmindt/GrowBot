@@ -2,13 +2,13 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>GrowBot bench: AR beside the front camera</title>
+<title>GrowBot bench: does the camera read stall the walk while AR has no pose?</title>
 <style>
   body { font: 16px/1.4 system-ui, sans-serif; margin: 1rem; background: #fff; color: #111; }
   button { font-size: 1.2rem; padding: 0.8rem 1.2rem; margin: 0.2rem 0; }
   pre { white-space: pre-wrap; font-size: 12px; }
 </style>
-<h1>Bench: AR beside the front camera</h1>
+<h1>Bench: the camera read while AR has no pose</h1>
 <p id="stamp"></p>
 <p id="status">Loading…</p>
 <button id="go" disabled>Start</button>
@@ -19,26 +19,27 @@
 <p><small>Part of GrowBot, under the PolyForm Noncommercial License 1.0.0:
   <a href="https://polyformproject.org/licenses/noncommercial/1.0.0">https://polyformproject.org/licenses/noncommercial/1.0.0</a></small></p>
 <script type="module">
-  // The I/O for ar-camera.mjs: the front camera as the app opens and reads it, motion, the 40 ms
-  // loop, requestAnimationFrame, the AR session, and the rows (this phone's storage, the server,
-  // the copy button). Every run starts on a tap. See bench/README.md.
-  import { nextRun, startFailed, nextDeadline, motionCounts, summarize, arChecks, verdict, OUTCOMES, stamp } from './ar-camera.mjs';
+  // The I/O for ar-camera.mjs: the front camera as the app opens and reads it, with each read's
+  // step times, motion, the 40 ms loop, requestAnimationFrame, the AR session and its poses, and
+  // the rows (this phone's storage, the server, the copy button). Every run starts on a tap. See
+  // bench/README.md.
+  import { nextRun, nextDeadline, motionCounts, summarize, verdict, OUTCOMES, HOLD, ROWS, ownRows, stamp } from './ar-camera.mjs';
 
   const params = new URLSearchParams(location.search);
-  const opts = { secs: Number(params.get('secs')) || 25, stallMs: Number(params.get('stall')) || 30 };
+  const opts = { secs: Number(params.get('secs')) || 60, stallMs: Number(params.get('stall')) || 30 };
   const EAR = params.get('ear') === '1';
-  const KEY = 'growbot-bench:ar-camera';
   const $ = (id) => document.getElementById(id);
   const now = () => performance.now();
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+  const version = await stamp(await Promise.all([location.pathname, './ar-camera.mjs'].map((url) => fetch(url).then((r) => r.text()))));
+  const KEY = `${ROWS}${version}`; // each version keeps its own rows, so no run is pooled across versions
   const rows = JSON.parse(localStorage.getItem(KEY)) ?? {};
   // A row stored before its write was answered is never sent again.
   for (const row of Object.values(rows)) row.post ??= 'no answer: the page reloaded before the server answered';
   const save = () => localStorage.setItem(KEY, JSON.stringify(rows));
-  const version = await stamp(await Promise.all([location.pathname, './ar-camera.mjs'].map((url) => fetch(url).then((r) => r.text()))));
   const xrSupported = await navigator.xr.isSessionSupported('immersive-ar');
-  $('stamp').textContent = `Version ${version}. immersive-ar supported: ${xrSupported}.`;
+  $('stamp').textContent = `Version ${version}. immersive-ar supported: ${xrSupported}. A row is flagged past ${HOLD.rotation} deg/s of rotation, ${HOLD.gravity} degrees of tilt, or under ${HOLD.dark} of 255 brightness.`;
 
   let rec = null; // the run being recorded, or null between runs
   // The last motion sample and eye frame; 0 (page load) until the first, so every age stays a number in JSON.
@@ -47,14 +48,15 @@
   let eye = null; // the front camera: { stream, track, video, settings }
   let earOn = false;
   let wakeLock = null;
-  let order = 'eye-first'; // 'eye-last' once AR would not start beside the open eye
-  let errors = []; // why AR would not start, kept across the tap that tries the other order
+  let reads = { jpeg: true, small: true }; // which of the eye's reads run, set by each run at its tap
   const note = (what) => rec?.events.push({ at: Math.round(now() - rec.t0), what });
 
   addEventListener('devicemotion', (e) => {
-    if (!motionCounts(e.accelerationIncludingGravity, e.rotationRate)) return;
+    const g = e.accelerationIncludingGravity;
+    const r = e.rotationRate;
+    if (!motionCounts(g, r)) return;
     const at = now();
-    rec?.motion.push([at, at - lastMotion]);
+    rec?.motion.push([at, at - lastMotion, Math.hypot(r.alpha, r.beta, r.gamma), g.x, g.y, g.z]);
     lastMotion = at;
   });
 
@@ -96,22 +98,20 @@
     });
     eye = { stream, track, video, settings: track.getSettings() };
   }
-  function closeEye() {
-    eye.stream.getTracks().forEach((t) => t.stop());
-    eye.video.remove();
-    eye = null;
-  }
   // The eye's next frame. An eye that sends none for 5 s is closed, so the retry opens it again.
   async function eyeFrame() {
     const frame = new Promise((resolve) => eye.video.requestVideoFrameCallback(resolve));
     if ((await Promise.race([frame, sleep(5000)])) === undefined) {
-      closeEye();
+      eye.stream.getTracks().forEach((t) => t.stop());
+      eye.video.remove();
+      eye = null;
       throw new Error('the front camera sent no frame for 5 s');
     }
   }
 
   // Both of the app's reads of the eye: 48x36 pixels (and FaceDetector, where there is one) every
   // 250 ms (next.html:9672, :9682, :9684), and a 320-wide JPEG every 2.5 s (:9877, :9981-9986).
+  // Each read logs its start and the time of each step; the small read also logs its brightness.
   const small = Object.assign(document.createElement('canvas'), { width: 48, height: 36 });
   const smallCtx = small.getContext('2d');
   let faces = null;
@@ -119,21 +119,30 @@
     faces = new FaceDetector({ fastMode: true, maxDetectedFaces: 1 }); // as the app does: none where the browser has none
   } catch {}
   setInterval(() => {
-    if (!eye?.video.videoWidth) return;
+    if (!reads.small || !eye?.video.videoWidth) return;
+    const start = now();
     smallCtx.drawImage(eye.video, 0, 0, 48, 36);
+    const drawn = now();
     const px = smallCtx.getImageData(0, 0, 48, 36).data;
+    const got = now();
     let luma = 0;
     for (let i = 0; i < px.length; i += 4) luma += px[i] * 0.3 + px[i + 1] * 0.59 + px[i + 2] * 0.11;
+    const asked = now();
     faces?.detect(small).then((found) => { if (rec) rec.faces += found.length; }, () => { faces = null; });
+    const detect = faces ? now() - asked : null;
+    rec?.small.push([start, drawn - start, got - drawn, detect, luma / (48 * 36)]);
   }, 250);
   const big = document.createElement('canvas');
   setInterval(() => {
-    if (!eye?.video.videoWidth || eye.track.readyState !== 'live' || eye.track.muted) return;
+    if (!reads.jpeg || !eye?.video.videoWidth || eye.track.readyState !== 'live' || eye.track.muted) return;
+    const start = now();
     big.width = 320;
     big.height = Math.round((320 * eye.video.videoHeight) / eye.video.videoWidth);
+    const reset = now();
     big.getContext('2d').drawImage(eye.video, 0, 0, big.width, big.height);
+    const drawn = now();
     big.toDataURL('image/jpeg', 0.55);
-    if (rec) rec.jpegs++;
+    rec?.jpeg.push([start, reset - start, drawn - reset, now() - drawn]);
   }, 2500);
 
   // The ear, only with ?ear=1: the mic, an analyser and the ScriptProcessor ring tap (next.html:8230-8250).
@@ -171,13 +180,14 @@
       session.updateRenderState({ baseLayer: new XRWebGLLayer(session, gl) });
       return { session, t0, ended, space: await session.requestReferenceSpace('local') };
     } catch (err) {
+      rec = null;
       session.end();
       throw err;
     }
   }
 
   // Records every stream from t0 (begin) to the run's end, with the stall load in the stall runs.
-  const begin = (t0) => { rec = { t0, ticks: [], motion: [], raf: [], eye: [], events: [], faces: 0, jpegs: 0 }; };
+  const begin = (t0) => { rec = { t0, ticks: [], motion: [], raf: [], eye: [], jpeg: [], small: [], poses: [], events: [], faces: 0 }; };
   async function record(run) {
     const { t0 } = rec;
     const stall = run.stall && setInterval(() => {
@@ -196,40 +206,27 @@
       events: r.events,
       faceDetector: faces !== null,
       faces: r.faces,
-      jpegs: r.jpegs,
       wakeLock: wakeLock !== null,
     };
   }
 
   async function arRun(run) {
     const tap = now();
-    if (order === 'eye-last') {
-      if (eye) closeEye(); // every track stopped, then AR, then the eye (WebXR AR module issue 87)
-    } else {
-      await eyeFrame();
-    }
-    let xr;
-    try {
-      xr = await startAR();
-      if (order === 'eye-last') await openEye();
-    } catch (err) {
-      rec = null;
-      xr?.session.end();
-      const failed = startFailed(order, errors, `${err.name}: ${err.message}`);
-      ({ order, errors } = failed);
-      return failed.row; // null: tap to try the other order
-    }
-    const { session, t0, space, ended } = xr;
-    const ar = { started: true, order, errors, tapToSession: Math.round(t0 - tap), overlay: session.domOverlayState?.type ?? null, xrFrames: 0, posedFrames: 0, firstRealPose: null };
-    errors = [];
+    await eyeFrame();
+    const { session, t0, space, ended } = await startAR();
+    const ar = { tapToSession: Math.round(t0 - tap), overlay: session.domOverlayState?.type ?? null, xrFrames: 0, realFrames: 0, emulatedFrames: 0 };
+    let real = false; // whether the last frame had a real pose; each change is logged
     session.requestAnimationFrame(function onFrame(time, frame) {
       session.requestAnimationFrame(onFrame);
       ar.xrFrames++;
       const pose = frame.getViewerPose(space);
+      if (Boolean(pose && !pose.emulatedPosition) !== real) {
+        real = !real;
+        rec?.poses.push([now(), real]);
+      }
       if (!pose) return;
-      ar.posedFrames++;
-      if (!pose.emulatedPosition && ar.firstRealPose === null) ar.firstRealPose = Math.round(now() - t0);
-      if (run.light) return; // the rerun's callback does nothing but getViewerPose
+      if (real) ar.realFrames++;
+      else ar.emulatedFrames++;
       gl.bindFramebuffer(gl.FRAMEBUFFER, session.renderState.baseLayer.framebuffer);
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
@@ -266,29 +263,31 @@
     $('go').disabled = true;
     try {
       if (EAR && !earOn) await openEar();
-      if (run.arm === 'ar' && order === 'eye-first' && !eye) {
+      if (run.arm === 'ar' && !eye) {
         await openEye(); // AR needs a fresh tap, so the camera's own prompt gets a tap of its own
         return show('Front camera on. Tap to start the run.');
       }
-      $('status').textContent = `Running ${run.id}…`;
+      $('status').textContent = `Running ${run.key}…`;
+      reads = run.reads;
       const measured = run.arm === 'ar' ? await arRun(run) : await controlRun(run);
-      if (!measured) return show('AR did not start beside the front camera. Tap to try the other order: camera off, AR, then the camera.');
-      const row = { id: run.id, arm: run.arm, secs: run.secs, stall: run.stall, light: run.light, version, xrSupported, ear: EAR, at: new Date().toISOString(), ...measured };
-      rows[run.id] = row;
+      const { key, ...plan } = run;
+      const row = { key, ...plan, version, xrSupported, ear: EAR, at: new Date().toISOString(), ...measured };
+      rows[key] = row;
       save(); // Start stays off until the server answers, so nothing of this lands in the next run
       row.post = await post(row);
       save();
       show();
     } catch (err) {
-      // A refused camera or microphone, or anything else unplanned: say so, and let a tap retry the run.
-      show(`${run.id} stopped: ${err.name}: ${err.message}. Tap to try it again.`);
+      // A refused camera or microphone, AR that would not start, or anything else unplanned: say so, and let a tap retry the run.
+      show(`${run.key} stopped: ${err.name}: ${err.message}. Tap to try it again.`);
     }
   };
 
   $('copy').onclick = () => navigator.clipboard.writeText(JSON.stringify(Object.values(rows)));
   $('restart').onclick = () => {
-    if (!confirm('Clear every row on this phone and start over?')) return;
-    localStorage.removeItem(KEY);
+    if (!confirm("Clear this page's rows of every version on this phone and start over?")) return;
+    // Every version's rows, not only this one's: old versions' rows would fill the phone's storage.
+    ownRows(Object.keys(localStorage)).forEach((key) => localStorage.removeItem(key));
     location.reload();
   };
 
@@ -296,20 +295,30 @@
     const run = nextRun(rows, opts);
     const v = verdict(rows);
     $('go').disabled = !run;
-    $('status').textContent = message ?? (run ? `Next: ${run.id} (${describe(run)}). Tap when ready.` : 'No more runs. The verdict is below.');
+    $('status').textContent = message ?? (run ? `Next: ${run.key} (${describe(run)}). Tap when ready.` : 'No more runs. The verdict is below.');
     const arms = Object.keys(v.arms).length ? [`Per arm (logged, not graded): ${JSON.stringify(v.arms, null, 1)}`] : [];
     $('verdict').textContent = v.outcome === 'incomplete' ? '' : [OUTCOMES[v.outcome], ...v.why, ...arms].join('\n');
     $('rows').textContent = Object.values(rows).map(line).join('\n');
   }
   function describe(run) {
-    if (run.stall) return `no AR, ${run.stall.ms} ms stall every ${run.stall.every} ms, ${run.secs} s`;
-    return `${run.arm === 'ar' ? 'AR' : 'no AR'}${run.light ? ', getViewerPose only' : ''}, ${run.secs} s`;
+    const off = Object.keys(run.reads).filter((read) => !run.reads[read]);
+    const parts = [
+      run.arm === 'ar' ? 'AR' : 'no AR',
+      run.lens === 'capped' && 'back lens capped',
+      run.lens === 'open' && 'back lens uncapped, facing the textured scene',
+      run.stall && `a ${run.stall.ms} ms stall every ${run.stall.every} ms`,
+      off.length ? `read off: ${off.join(', ')}` : 'both reads on',
+      `${run.secs} s`,
+      run.nudge && 'nudge the phone once, about 10 s after the tap',
+      run.key !== run.id && 'once more: the first try was flagged',
+    ];
+    return parts.filter(Boolean).join(', ');
   }
   function line(row) {
     const server = `server: ${row.post}${row.post >= 200 && row.post < 300 ? ' (2xx, saved)' : ' (not saved: use Copy rows)'}`;
-    if (row.ar && !row.ar.started) return `${row.id}: AR did not start (${row.ar.errors.map((e) => e.error).join('; ')}); ${server}`;
-    const ar = row.ar ? ` pose ${row.ar.firstRealPose} ms, overlay ${row.ar.overlay}, eye back ${arChecks(row).eyeBack},` : '';
-    return `${row.id}:${ar} eye gap ${row.eye.longestGap} ms, ticks ${row.ticks.rate}/s p99 ${row.ticks.p99} ms, motion p99 ${row.motion.p99} ms, rAF ${row.raf.fps}/s; ${server}`;
+    const hold = row.hold.flags.length ? ` FLAGGED (${row.hold.flags.join(', ')}), ungraded;` : '';
+    const ar = row.ar ? ` poses ${row.ar.realFrames} real, ${row.ar.emulatedFrames} emulated of ${row.ar.xrFrames},` : '';
+    return `${row.key}:${hold}${ar} stalled ${row.readLog.stalled} of ${row.readLog.judged} JPEG reads, ticks ${row.ticks.rate}/s p99 ${row.ticks.p99} ms, motion p99 ${row.motion.p99} ms, rotation ${row.hold.rotation} deg/s, tilt ${row.hold.gravity} deg, brightness ${row.hold.brightness}; ${server}`;
   }
 
   show();
