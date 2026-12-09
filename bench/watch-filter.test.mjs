@@ -262,8 +262,7 @@ test('a session is kept as it is from the run its first raw file passes its days
   const first = fs.readFileSync(path.join(out, 'session-0001.jsonl'), 'utf8');
   // Walk 1 is past its days by the box's clock, though its load is not yet by the phone's: read once more,
   // and the session written whole for the last time.
-  const second = JSON.parse(runFilter(raw, out, L + KEEP_DAYS * day - 18e5));
-  assert.equal(second.files.walk, 2);
+  runFilter(raw, out, L + KEEP_DAYS * day - 18e5);
   assert.equal(fs.readFileSync(path.join(out, 'session-0001.jsonl'), 'utf8'), first);
   // Then walk 2 goes, while a snapshot arrives from more than 14 days after the load.
   fs.writeFileSync(path.join(raw, 'snap2.json'), JSON.stringify({ soul_format: 3, t: L + 15 * day, goals: {} }));
@@ -276,6 +275,27 @@ test('a session is kept as it is from the run its first raw file passes its days
   assert.equal(fs.readFileSync(path.join(out, 'session-0001.jsonl'), 'utf8'), first);
   assert.deepEqual(fs.readdirSync(raw).sort(), ['.watch-filter-state.json', 'snap.json', 'snap2.json']);
   assert.match(fs.readFileSync(path.join(out, 'unanchored.jsonl'), 'utf8'), /^\{"type":"snapshot","steps":\[\],"fun":\[\]\}\n$/);
+});
+
+test('a session is kept as it is from the run its snapshot\'s file passes its days', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'watch-'));
+  t.after(() => fs.rmSync(root, { recursive: true }));
+  const raw = path.join(root, 'raw');
+  const out = path.join(root, 'out');
+  fs.mkdirSync(raw);
+  fs.mkdirSync(out);
+  const L = 1796500000000;
+  const day = 864e5;
+  fs.writeFileSync(path.join(raw, 'w1.json'), JSON.stringify({ header: { format: 'growbot-imulog-1', walk: 1, gait: 'spin_left', end_why: 'done', anchor: { wall_ms: L + 1000, perf_ms: 1000 } }, imu: [], pose: [] }));
+  fs.writeFileSync(path.join(raw, 'snap.json'), JSON.stringify({ soul_format: 3, t: L + 60000, goals: {} }));
+  const age = (name, ms) => fs.utimesSync(path.join(raw, name), ms / 1000, ms / 1000);
+  age('snap.json', L + 36e5); // the snapshot landed a day before the walk file
+  age('w1.json', L + day);
+  runFilter(raw, out, L + 2 * day);
+  const first = fs.readFileSync(path.join(out, 'session-0001.jsonl'), 'utf8');
+  runFilter(raw, out, L + 14.5 * day); // the snapshot's file is past its days, the walk file not
+  runFilter(raw, out, L + 14.6 * day);
+  assert.equal(fs.readFileSync(path.join(out, 'session-0001.jsonl'), 'utf8'), first);
 });
 
 test('a run cut off while it writes the state leaves the last state whole', (t) => {

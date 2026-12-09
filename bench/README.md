@@ -163,7 +163,8 @@ copy for an agent seat that learns from Sprout's play:
 - **Out (the output folder):** one `session-<n>.jsonl` per page load, `unanchored.jsonl`, and
   `runs.jsonl`, one summary line per run. Every string in them is a word from the script's own
   tables and every number passed a range check; nothing is copied from the input. A `gait`, `end_why`,
-  `why`, `post`, `adapter` or `walk` the tables have no word for comes out `other`; any other value outside its
+  `why`, `kind`, `post`, `r`, `reason`, `adapter` or `walk` the tables have no word for comes out
+  `other`; any other value outside its
   list or range, and any key the script does not keep, is dropped and counted.
 - **Times** are seconds from the session's start. A session is one page load: a walk file's load is
   its anchor's wall time less its page time, and its samples are already timed from the load. A
@@ -179,7 +180,8 @@ copy for an agent seat that learns from Sprout's play:
   writes the session's file for the last time, with all its raw files still there, and keeps it as it
   is after. `late_rows` counts the rows of such sessions that a run reads again, written before or
   not, on every run until their raw files are gone. A snapshot written to a session before its own
-  load's walk file arrived stays there once that session is kept, and shows again in its own.
+  load's walk file arrived stays there once that session is kept. It shows again in its own session
+  only if its raw file is still there when that walk file arrives.
   `unanchored.jsonl` is rewritten on every run, so its rows go when their raw files do.
 
 What each row holds:
