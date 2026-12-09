@@ -162,10 +162,12 @@ copy for an agent seat that learns from Sprout's play:
   log), so it must sit where no seat can mount it.
 - **Out (the output folder):** one `session-<n>.jsonl` per page load, `unanchored.jsonl`, and
   `runs.jsonl`, one summary line per run. Every string in them is a word from the script's own
-  tables and every number passed a range check; nothing is copied from the input. A `gait`, `end_why`,
-  `why`, `kind`, `post`, `r`, `reason`, `adapter` or `walk` the tables have no word for comes out
-  `other`; any other value outside its
-  list or range, and any key the script does not keep, is dropped and counted.
+  tables and every number passed a range check; nothing is copied from the input. These come out
+  `other` when the tables have no word for them: a walk file's `gait` and `end_why`; on journal rows,
+  `gait`, `kind`, `post`, `adapter`, `reason`, `walk`, `why` (except on `ladder_drop`), and `r` on a
+  `move_end` of kind `recover`. Any other value outside its list, range or shape, `ladder_drop`'s
+  `why` and an `r` on any other move included, is dropped and counted, as is any key the script does
+  not keep.
 - **Times** are seconds from the session's start. A session is one page load: a walk file's load is
   its anchor's wall time less its page time, and its samples are already timed from the load. A
   snapshot or journal row goes to the latest load with a walk file before it, within 14 days. That may
@@ -198,7 +200,9 @@ values dropped or written as `other`, by row type (`walk` and `snapshot` for the
 `unknown` for any type the tables do not name. The tables were read from commit `ba2e836a` of this
 fork (`tables` in the summary and on each session row), so a code the page adds later shows up as a
 rise in `other`. A failed run prints only `watch filter failed`, since an error message can quote a
-raw file, and deletes no raw file.
+raw file. Raw files are deleted last, after the session files, the state and the summary line are
+written: a run that fails before then deletes none, and one that fails partway through deleting
+keeps what it wrote, and the files it had already deleted stay gone.
 
 Make the output folder first; the script will not make it, so a wrong path fails. Run it once a day
 at a set hour, not when files arrive: the output files' times are visible wherever the folder is
