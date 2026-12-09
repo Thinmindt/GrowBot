@@ -1,0 +1,342 @@
+[
+ {
+  "t": 1796499995000,
+  "e": "think",
+  "gd": "same",
+  "kind": "tick"
+ },
+ {
+  "t": 1796500013000,
+  "e": "walk_start",
+  "gain": 0.99,
+  "stride": null,
+  "gait": "screen_forward",
+  "wire": "seedfirst4-body-b-ag",
+  "policy": "growbot-seed-first4-0930-walk_fwd",
+  "sha": "1ad9c42e06a064f1169b4a779c7d94e24ace4adbc64d73da68740dc1e27d5685",
+  "dir": "forward",
+  "direction": "screen-forward",
+  "swap": false,
+  "cal": {
+   "L_OFF": 2,
+   "R_OFF": -1
+  },
+  "gravitySign": 1,
+  "execution": "residual-policy",
+  "sensorMode": "gyro-gravity",
+  "ask": 5,
+  "granted": 5
+ },
+ {
+  "t": 1796500019000,
+  "e": "walk_end",
+  "gain": 0.99,
+  "stride": null,
+  "gait": "screen_forward",
+  "wire": "seedfirst4-body-b-ag",
+  "policy": "growbot-seed-first4-0930-walk_fwd",
+  "sha": "1ad9c42e06a064f1169b4a779c7d94e24ace4adbc64d73da68740dc1e27d5685",
+  "dir": "forward",
+  "direction": "screen-forward",
+  "swap": false,
+  "cal": {
+   "L_OFF": 2,
+   "R_OFF": -1
+  },
+  "gravitySign": 1,
+  "execution": "residual-policy",
+  "sensorMode": "gyro-gravity",
+  "ask": 5,
+  "granted": 5,
+  "why": "done",
+  "endTilt": 12,
+  "ms": 5012,
+  "preparationMs": 1200,
+  "ticks": 150,
+  "n": 150,
+  "hz": 29.9,
+  "sat": 3,
+  "sw": 0.12,
+  "yaw": -4,
+  "tilt": 6,
+  "gi": [
+   1,
+   2,
+   3
+  ]
+ },
+ {
+  "t": 1796500019500,
+  "e": "move_end",
+  "id": "a7",
+  "kind": "walk",
+  "end": "done",
+  "gait": "screen_forward",
+  "dir": "forward",
+  "ask": 5,
+  "secs": 5,
+  "wire": "seedfirst4-body-b-ag",
+  "policy": "growbot-seed-first4-0930-walk_fwd",
+  "direction": "screen-forward",
+  "swap": false,
+  "sha": "1ad9c42e06a064f1169b4a779c7d94e24ace4adbc64d73da68740dc1e27d5685",
+  "execution": "residual-policy",
+  "ran": 5.1,
+  "n": 150,
+  "sat": 3,
+  "yaw": -4,
+  "tilt": 6,
+  "gid": 3
+ },
+ {
+  "t": 1796500030500,
+  "e": "walk_start",
+  "ask": 4,
+  "granted": 4,
+  "gait": "official",
+  "dir": "backward toward the couch, slowly",
+  "direction": "screen-backward",
+  "wire": "legacy",
+  "policy": "/policy_drrma.json",
+  "swap": true,
+  "fallback": ""
+ },
+ {
+  "t": 1796500033900,
+  "e": "gait_abort",
+  "why": "tipped",
+  "dTilt": 40,
+  "lin": 3,
+  "angleBasis": "phone_vertical"
+ },
+ {
+  "t": 1796500034000,
+  "e": "walk_end",
+  "ms": 3500,
+  "why": "tipped",
+  "wire": "legacy",
+  "policy": "/policy_drrma.json",
+  "dir": "Backward",
+  "direction": "screen-backward",
+  "swap": true,
+  "n": 100,
+  "hz": 28.6,
+  "sat": 10,
+  "sw": 0.3,
+  "yaw": 12,
+  "tilt": 41,
+  "gi": [
+   0,
+   0,
+   0
+  ]
+ },
+ {
+  "t": 1796500040000,
+  "e": "move_end",
+  "id": "a9",
+  "kind": "spin",
+  "end": "done",
+  "gait": "spin_left",
+  "dir": "left",
+  "secs": 3,
+  "wire": "trained-0929-gyro",
+  "policy": "spin-v4-0911",
+  "direction": "ccw",
+  "swap": false,
+  "sha": "566d7e6fc9e97e58fe993e9ac80c9da5919cb1bc0d3752a54062a39cf72bba9a",
+  "mode": "escape",
+  "ran": 3,
+  "n": 90,
+  "sat": 0,
+  "yaw": -170,
+  "tilt": 5
+ },
+ {
+  "t": 1796500041000,
+  "e": "custom_walk_fallback",
+  "why": "load_failed",
+  "id": "carpet walk v3"
+ },
+ {
+  "t": 1796500047000,
+  "e": "walk_end",
+  "gait": "screen_forward",
+  "wire": "residual-v1-body-b-ag",
+  "policy": "carpet walk v3",
+  "sha": "0123456789abcdef",
+  "custom": 1,
+  "dir": "forward",
+  "why": "motion_stale",
+  "ms": 2000,
+  "n": 60,
+  "sat": 1,
+  "yaw": 2,
+  "tilt": 4
+ },
+ {
+  "t": 1796500052000,
+  "e": "move_end",
+  "id": "a12",
+  "kind": "recover",
+  "end": "stopped",
+  "r": "hold_posture_side",
+  "ran": 4.2,
+  "rfx": 1
+ },
+ {
+  "t": 1796500052100,
+  "e": "recover_end",
+  "adapter": "wire-1002",
+  "why": "hold_posture_side",
+  "upright": 0,
+  "post": "side",
+  "ever_upright": 1,
+  "ms": 4200,
+  "k": 2
+ },
+ {
+  "t": 1796500053000,
+  "e": "move_end",
+  "id": "a13",
+  "kind": "recover_screen_up",
+  "end": "done",
+  "ran": 6
+ },
+ {
+  "t": 1796500053100,
+  "e": "recover_end",
+  "why": "done",
+  "upright": 1,
+  "ms": 6000,
+  "post": "unsure",
+  "n": 3,
+  "held": 1,
+  "stats": {
+   "a": 1
+  }
+ },
+ {
+  "t": 1796500054000,
+  "e": "recover_end",
+  "adapter": "wire-1002",
+  "why": "upright_not_confirmed_moving",
+  "upright": -1,
+  "post": "moving",
+  "ever_upright": 0
+ },
+ {
+  "t": 1796500054100,
+  "e": "recover_end",
+  "adapter": "wire-1002",
+  "why": "upright_held",
+  "upright": 1,
+  "post": "up",
+  "ever_upright": 1
+ },
+ {
+  "t": 1796500054200,
+  "e": "recover_end",
+  "adapter": "wire-1002",
+  "why": "Cannot read properties of undefined (reading 'kind')",
+  "upright": -1,
+  "post": "unknown",
+  "ever_upright": 0
+ },
+ {
+  "t": 1796500054500,
+  "e": "move_end",
+  "id": "a14",
+  "kind": "walk",
+  "end": "refused",
+  "r": "body_busy",
+  "ran": 0
+ },
+ {
+  "t": 1796500055000,
+  "e": "recover_auto_outcome",
+  "episode": 4,
+  "outcome": "success",
+  "reason": "hold_finished",
+  "failures": 0,
+  "unconfirmed": 0,
+  "sample_t": 123,
+  "post": "up",
+  "quality": "fresh",
+  "sent": 1
+ },
+ {
+  "t": 1796500060000,
+  "e": "ladder_set",
+  "wi": 1,
+  "n": 3,
+  "lf": 1,
+  "ch": 1
+ },
+ {
+  "t": 1796500061000,
+  "e": "rung",
+  "i": 0,
+  "n": 3,
+  "wi": 1,
+  "proof": "sensor",
+  "ev": "move",
+  "evs": "lin"
+ },
+ {
+  "t": 1796500062000,
+  "e": "rung_no",
+  "i": 1,
+  "ev": ""
+ },
+ {
+  "t": 1796500063000,
+  "e": "ladder_drop",
+  "why": "dream_kept",
+  "d": 3,
+  "n": 3
+ },
+ {
+  "t": 1796500064000,
+  "e": "goal_self",
+  "what": "find the blue ball",
+  "tk": "turn",
+  "ps": 1,
+  "wi": 2,
+  "gid": 4,
+  "ga": 1
+ },
+ {
+  "t": 1796500065000,
+  "e": "goal_swap",
+  "from": "find the blue ball",
+  "to": "find the red ball",
+  "wi": 0
+ },
+ {
+  "t": 1796500066000,
+  "e": "think",
+  "gd": "new",
+  "moved": "walk:forward",
+  "snd": "la la",
+  "dir": "fwd",
+  "emo": "happy",
+  "kind": "turn"
+ },
+ {
+  "t": 1796500067000,
+  "e": "reflex_fire",
+  "trig": "tap",
+  "act": "trill"
+ },
+ {
+  "t": 1796500068000,
+  "e": "say",
+  "txt": "hello there"
+ },
+ {
+  "t": 1796500069000,
+  "e": "user",
+  "h": "ab12cd"
+ }
+]
