@@ -1,0 +1,78 @@
+{
+ "header": {
+  "format": "growbot-imulog-1",
+  "app": "v3/next.html",
+  "walk": 2,
+  "end_why": "done",
+  "units": {
+   "accel": "m/s^2",
+   "rate": "deg/s",
+   "ori": "deg (deviceorientation alpha,beta,gamma)",
+   "pose": "servo/wheel command deg 0-180, 90 = neutral/stopped",
+   "t": "ms, performance.now() monotonic"
+  },
+  "gravity_included": true,
+  "axes": "device frame, DeviceMotionEvent convention; iOS sign normalized to spec/Android (_IOS_G)",
+  "imu_fields": [
+   "seq",
+   "t_ms",
+   "ax",
+   "ay",
+   "az",
+   "rate_alpha",
+   "rate_beta",
+   "rate_gamma",
+   "ori_alpha",
+   "ori_beta",
+   "ori_gamma"
+  ],
+  "pose_fields": [
+   "seq",
+   "t_ms",
+   "l",
+   "r",
+   "send_ok"
+  ],
+  "gait": "screen_forward",
+  "gain": 0.99,
+  "cal": {
+   "L_OFF": 2,
+   "R_OFF": -1,
+   "L_SIGN": 1,
+   "R_SIGN": -1
+  },
+  "body_id": "growbot-85mm-2leg",
+  "wheels": 0,
+  "post_walk": "legged done walks fold to a sit act {l:130,r:50,ms:700} AFTER recording ends (act verb, not pose — documented so the tail is explained, never mistaken for mid-stride)",
+  "anchor": {
+   "wall_ms": 1796503620000,
+   "perf_ms": 20000
+  },
+  "dropped_imu": 0,
+  "dropped_pose": 0
+ },
+ "imu": [
+  [
+   0,
+   20001,
+   0.1,
+   -9.7,
+   1,
+   0,
+   -1,
+   2,
+   181,
+   -84,
+   1
+  ]
+ ],
+ "pose": [
+  [
+   0,
+   20002,
+   95,
+   85,
+   1
+  ]
+ ]
+}
