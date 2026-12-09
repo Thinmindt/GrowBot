@@ -162,21 +162,25 @@ copy for an agent seat that learns from Sprout's play:
   log), so it must sit where no seat can mount it.
 - **Out (the output folder):** one `session-<n>.jsonl` per page load, `unanchored.jsonl`, and
   `runs.jsonl`, one summary line per run. Every string in them is a word from the script's own
-  tables and every number passed a range check; nothing is copied from the input. A value the tables
-  have no word for comes out `other`.
+  tables and every number passed a range check; nothing is copied from the input. A `gait`, `end_why`,
+  `why`, `post`, `adapter` or `walk` the tables have no word for comes out `other`; any other value outside its
+  list or range, and any key the script does not keep, is dropped and counted.
 - **Times** are seconds from the session's start. A session is one page load: a walk file's load is
   its anchor's wall time less its page time, and its samples are already timed from the load. A
-  snapshot or journal row goes to the latest load with a walk file before it. That may be an earlier
-  load than its own, since a load with no walk file (Sprout opened without `?imulog=1`) leaves no
-  trace, so a large `t_s` on a snapshot can mean a later visit. With no load before it, a row goes to
-  `unanchored.jsonl` with no time. No wall-clock time is written. Session numbers are kept across runs
-  in `.watch-filter-state.json` in the raw folder; a run stops if that file is there and unreadable.
-  Deleting it numbers sessions from 1 again, over the old files.
-- **Raw files are deleted after 14 days**, at the end of the next run that succeeds. While a session's
-  load is less than 14 days old, each run rewrites its file from its raw files, so a fix to the tables
-  is applied by running it again. After that its file is kept as it is, and rows that still arrive for
-  it are counted as `late_rows`, not written. `unanchored.jsonl` is rewritten on every run, so its
-  rows go when their raw files do.
+  snapshot or journal row goes to the latest load with a walk file before it, within 14 days. That may
+  be an earlier load than its own, since a load with no walk file (Sprout opened without `?imulog=1`)
+  leaves no trace, so a large `t_s` on a snapshot can mean a later visit. With no such load, a row goes
+  to `unanchored.jsonl` with no time. No wall-clock time is written. Session numbers are kept across
+  runs in `.watch-filter-state.json` in the raw folder; a run stops if that file is there and
+  unreadable. Deleting it numbers sessions from 1 again, over the old files, so move those aside first.
+- **Raw files are deleted after 14 days**, by their file times, at the end of the next run that
+  succeeds. Until one of a session's raw files is that old, each run rewrites the session's file from
+  its raw files, so a fix to the tables is applied by running it again. The run that finds one that old
+  writes the session's file for the last time, with all its raw files still there, and keeps it as it
+  is after. `late_rows` counts the rows of such sessions that a run reads again, written before or
+  not, on every run until their raw files are gone. A snapshot written to a session before its own
+  load's walk file arrived stays there once that session is kept, and shows again in its own.
+  `unanchored.jsonl` is rewritten on every run, so its rows go when their raw files do.
 
 What each row holds:
 

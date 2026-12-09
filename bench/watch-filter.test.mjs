@@ -70,9 +70,10 @@ test('positive control: the known-good fixtures give exactly the expected rows',
   assert.equal(summary.rows, 35);
   assert.deepEqual(summary.dropped_rows, { unknown: 2 }); // the say and user rows
   // Eight header keys the filter does not read in each walk file (app, units, axes, post_walk, ...); ten
-  // keys beside goals and six in it in the snapshot; and the journal fields that are not kept.
+  // keys beside goals, six in it, one in the ladder and each fun's time in the snapshot; and the journal
+  // fields that are not kept.
   assert.deepEqual(summary.dropped_keys, {
-    walk: 40, snapshot: 16, think: 6, walk_start: 16, walk_end: 29, move_end: 18, gait_abort: 3, custom_walk_fallback: 1,
+    walk: 40, snapshot: 19, think: 6, walk_start: 16, walk_end: 29, move_end: 18, gait_abort: 3, custom_walk_fallback: 1,
     recover_end: 6, recover_auto_outcome: 5, goal_self: 4, goal_swap: 2,
   });
   assert.equal(summary.late_rows, 0);
@@ -186,11 +187,11 @@ test('the summary counts dropped rows, keys and values by the table\'s kinds, el
       { t: 4, e: 'walk_end', why: 'a new code', sha: 'ffffffffffffffff' }, // a why and a walk the tables have no word for
     ],
     // Three values that fail (longing, a fun, a want past the fourth), a key in goals and one beside it.
-    { soul_format: 3, t: 5, persona: 'p', goals: { longing: 'high', funLog: [{ fun: 2 }], owner: 'Sam', wants: ['a', 'b', 'c', 'd', 'e', 'f'], ladder: { for: 'f', rungs: [] } } },
+    { soul_format: 3, t: 5, persona: 'p', goals: { longing: 'high', funLog: [{ fun: 2 }], owner: 'the person', wants: ['a', 'b', 'c', 'd', 'e', 'f'], ladder: { for: 'f', rungs: [] } } },
     { t: 5, hello: 1 }, // a time is not enough to be a snapshot
     { header: { format: 'growbot-imulog-1', gait: 'spin_left', anchor: { wall_ms: '1e12', perf_ms: 10 } } }, // no wall time
     // Keys dropped in the header, beside it and in cal; samples short, timed by a string, long.
-    { header: { format: 'growbot-imulog-1', walk: 1, gait: 'spin_left', end_why: 'done', anchor: { wall_ms: 1e12, perf_ms: 10 }, cal: { L_OFF: 'two', Q: 1 }, zz: 1 },
+    { header: { format: 'growbot-imulog-1', walk: 1, gait: 'spin_left', end_why: 'done', anchor: { wall_ms: 1e12, perf_ms: 10, q: 1 }, cal: { L_OFF: 'two', Q: 1 }, zz: 1 },
       imu: [[0, 11, 1, 2, 3], [1, '12', 0, 0, 0, 0, 0, 0, 0, 0, 0], [2, 13, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]], pose: [], yy: 2 },
     { header: { format: 'growbot-imulog-1', gait: 'spin_left', anchor: { wall_ms: 1e12, perf_ms: -5 } } }, // no page time
     { header: { format: 'growbot-imulog-1', gait: 'spin_left' } }, // no anchor
@@ -203,7 +204,7 @@ test('the summary counts dropped rows, keys and values by the table\'s kinds, el
   assert.deepEqual(summary, {
     type: 'summary', tables: FROM, sessions: 1,
     files: { walk: 1, snapshot: 1, journal: 1, unknown: 7 }, refused: { act: 1, still: 1 }, rows: 7, late_rows: 0,
-    dropped_rows: { unknown: 1, rung: 1 }, dropped_keys: { think: 2, walk_end: 1, snapshot: 2, walk: 3 },
+    dropped_rows: { unknown: 1, rung: 1 }, dropped_keys: { think: 2, walk_end: 1, snapshot: 2, walk: 4 },
     dropped_values: { think: 1, walk: 4, snapshot: 3 }, other: { walk_end: 2 },
   });
 });
@@ -213,26 +214,32 @@ test('a kept file of an odd shape is dropped and counted, never thrown', () => {
   const { sessions, unanchored, summary } = filterAll([
     { header: { format: 'growbot-imulog-1', gait: 'spin_left', end_why: 'done', anchor: { wall_ms: L + 10, perf_ms: 10 }, cal: 7 }, imu: 5, pose: 'x' }, // no walk number
     { soul_format: 3, t: L + 1 }, // no goals
-    { soul_format: 3, t: L + 2, goals: { ladder: { rungs: [null, { step: { toString: 0 }, done: 1 }] } } }, // no funLog
-    { soul_format: 3, t: L + 3, goals: { funLog: [null] } },
+    // Three rungs that are not a step (no object, no string, no true or false), one kept with a key
+    // dropped; no funLog, no longing.
+    { soul_format: 3, t: L + 2, goals: { wants: [], ladder: { rungs: [null, { step: { toString: 0 }, done: true }, { step: 'spin', done: 'no' }, { step: 'twirl', done: true, x: 1 }] } } },
+    { soul_format: 3, t: L + 3, goals: { ladder: 7, funLog: [null] } }, // no ladder, a fun that is not one, no longing
+    { soul_format: 3, t: L + 4, goals: { ladder: { for: 'a', rungs: 7 }, wants: 'a', funLog: 7, longing: 0.5 } }, // no rungs, wants or funLog
     [null, { t: Infinity, e: 'think', gd: 'new' }, { t: L + 4, e: 'recover_end', why: 5 }, { t: L + 5, e: 'walk_end', sha: { toString: 0 }, dir: { toString: 0 } }],
   ]);
   assert.deepEqual(sessions.get(1), [
     { type: 'session', t_s: 0, session: 1, tables: FROM, walk_files: 1, walk_first: 0, walk_last: 0, walk_gaps: 0 },
-    { type: 'snapshot', t_s: 0.001, wi: -1, steps: [], fun: [] },
-    { type: 'snapshot', t_s: 0.002, wi: -1, steps: [{ family: '', done: 0 }, { family: '', done: 1, proof: 'claim' }], fun: [] },
-    { type: 'snapshot', t_s: 0.003, wi: -1, steps: [], fun: [] },
+    { type: 'snapshot', t_s: 0.001, steps: [], fun: [] },
+    { type: 'snapshot', t_s: 0.002, steps: [{ family: 'spin', done: 1, proof: 'sensor' }], fun: [], wi: -1 },
+    { type: 'snapshot', t_s: 0.003, steps: [], fun: [] },
+    { type: 'snapshot', t_s: 0.004, steps: [], fun: [], longing: 0.5 },
     { type: 'recover_end', t_s: 0.004, why: 'other', adapter: 'lab' },
     { type: 'walk_end', t_s: 0.005, dir: '', walk: 'other' },
     walkRow({ t_s: 0.01, gait: 'spin_left', cal: {}, dropped_imu: undefined, dropped_pose: undefined, wheels: undefined, imu: [], pose: [] }),
   ].map((r) => JSON.parse(JSON.stringify(r))));
   assert.deepEqual(unanchored, []);
   assert.deepEqual(summary.dropped_rows, { unknown: 1, think: 1 });
-  // cal, imu and pose that are not an object or a list; three missing longings and a fun that is not one.
-  assert.deepEqual(summary.dropped_values, { walk: 3, snapshot: 4 });
+  // cal, imu and pose that are not an object or a list; the goals, three rungs and a rungs, two funLogs and
+  // a fun, a ladder, a wants and two longings.
+  assert.deepEqual(summary.dropped_values, { walk: 3, snapshot: 12 });
+  assert.equal(summary.dropped_keys.snapshot, 1);
 });
 
-test('a session past its days keeps its file, though some of its raw files are gone', (t) => {
+test('a session is kept as it is from the run its first raw file passes its days, on the box\'s clock alone', (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'watch-'));
   t.after(() => fs.rmSync(root, { recursive: true }));
   const raw = path.join(root, 'raw');
@@ -240,22 +247,58 @@ test('a session past its days keeps its file, though some of its raw files are g
   fs.mkdirSync(raw);
   fs.mkdirSync(out);
   const L = 1796500000000;
+  const day = 864e5;
   for (const walk of [1, 2]) {
     fs.writeFileSync(path.join(raw, `w${walk}.json`), JSON.stringify({ header: { format: 'growbot-imulog-1', walk, gait: 'spin_left', end_why: 'done', anchor: { wall_ms: L + walk * 1000, perf_ms: walk * 1000 } }, imu: [], pose: [] }));
   }
   fs.writeFileSync(path.join(raw, 'snap.json'), JSON.stringify({ soul_format: 3, t: L + 60000, goals: {} }));
   const age = (name, ms) => fs.utimesSync(path.join(raw, name), ms / 1000, ms / 1000);
-  // Walk 1 arrived an hour after the load, walk 2 a day after, the snapshot two days after.
-  age('w1.json', L + 36e5);
-  age('w2.json', L + 864e5);
-  age('snap.json', L + 2 * 864e5);
-  runFilter(raw, out, L + 3 * 864e5);
+  // The box's clock runs an hour behind the phone's, so walk 1's file is stamped before its load. Walk 2
+  // arrived a day after the load, the snapshot two days after.
+  age('w1.json', L - 36e5);
+  age('w2.json', L + day);
+  age('snap.json', L + 2 * day);
+  runFilter(raw, out, L + 3 * day);
   const first = fs.readFileSync(path.join(out, 'session-0001.jsonl'), 'utf8');
-  runFilter(raw, out, L + (KEEP_DAYS + 0.5) * 864e5); // walk 1 is past its days
-  const line = runFilter(raw, out, L + (KEEP_DAYS + 1.5) * 864e5); // and walk 2; the snapshot is left
+  // Walk 1 is past its days by the box's clock, though its load is not yet by the phone's: read once more,
+  // and the session written whole for the last time.
+  const second = JSON.parse(runFilter(raw, out, L + KEEP_DAYS * day - 18e5));
+  assert.equal(second.files.walk, 2);
   assert.equal(fs.readFileSync(path.join(out, 'session-0001.jsonl'), 'utf8'), first);
-  assert.deepEqual(fs.readdirSync(raw).sort(), ['.watch-filter-state.json', 'snap.json']);
-  assert.equal(JSON.parse(line).late_rows, 1); // the snapshot, not written again
+  // Then walk 2 goes, while a snapshot arrives from more than 14 days after the load.
+  fs.writeFileSync(path.join(raw, 'snap2.json'), JSON.stringify({ soul_format: 3, t: L + 15 * day, goals: {} }));
+  age('snap2.json', L + 15 * day);
+  const third = JSON.parse(runFilter(raw, out, L + 15.5 * day));
+  assert.equal(third.late_rows, 2); // walk 2 and the first snapshot, read again
+  // And later runs, with only the snapshot left and none of the session's files past its days.
+  runFilter(raw, out, L + 15.6 * day);
+  runFilter(raw, out, L + 15.7 * day);
+  assert.equal(fs.readFileSync(path.join(out, 'session-0001.jsonl'), 'utf8'), first);
+  assert.deepEqual(fs.readdirSync(raw).sort(), ['.watch-filter-state.json', 'snap.json', 'snap2.json']);
+  assert.match(fs.readFileSync(path.join(out, 'unanchored.jsonl'), 'utf8'), /^\{"type":"snapshot","steps":\[\],"fun":\[\]\}\n$/);
+});
+
+test('a run cut off while it writes the state leaves the last state whole', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'watch-'));
+  t.after(() => fs.rmSync(root, { recursive: true }));
+  const raw = path.join(root, 'raw');
+  const out = path.join(root, 'out');
+  fs.mkdirSync(raw);
+  fs.mkdirSync(out);
+  fs.writeFileSync(path.join(raw, 'a.json'), JSON.stringify({ header: { format: 'growbot-imulog-1', walk: 1, gait: 'spin_left', end_why: 'done', anchor: { wall_ms: Date.now(), perf_ms: 1000 } }, imu: [], pose: [] }));
+  runFilter(raw, out);
+  const statePath = path.join(raw, '.watch-filter-state.json');
+  const state = fs.readFileSync(statePath, 'utf8');
+  const write = fs.writeFileSync;
+  t.mock.method(fs, 'writeFileSync', (file, data, ...rest) => {
+    if (!String(file).includes('.watch-filter-state')) return write(file, data, ...rest);
+    write(file, String(data).slice(0, 5)); // the power goes mid-write
+    throw new Error('cut off');
+  });
+  assert.throws(() => runFilter(raw, out));
+  t.mock.restoreAll();
+  assert.equal(fs.readFileSync(statePath, 'utf8'), state);
+  assert.equal(JSON.parse(runFilter(raw, out)).files.unknown, 0); // the cut-off file is not read as a raw file
 });
 
 test('a state file that does not read as page loads stops the run and leaves the output as it was', (t) => {
@@ -271,7 +314,7 @@ test('a state file that does not read as page loads stops the run and leaves the
   const first = fs.readFileSync(path.join(out, 'session-0001.jsonl'), 'utf8');
   fs.rmSync(path.join(raw, 'a.json'));
   walkFile('b.json', 1796700000000, 'spin_right');
-  for (const state of ['{"loads":[1796', '{}']) {
+  for (const state of ['{"loads":[1796', '{"loads":"1","frozen":[]}', '{"loads":[]}']) {
     fs.writeFileSync(path.join(raw, '.watch-filter-state.json'), state);
     const cli = spawnSync(process.execPath, [path.join(here, 'watch-filter.mjs'), raw, out], { encoding: 'utf8' });
     assert.equal(cli.status, 1, state);
