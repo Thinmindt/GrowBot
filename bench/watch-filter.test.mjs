@@ -408,6 +408,21 @@ test('a run keeps session numbers across runs, deletes raw files past 14 days, a
   assert.equal(fs.readFileSync(path.join(out, 'runs.jsonl'), 'utf8').trim().split('\n').at(-1), line);
 });
 
+test('a folder in the raw folder past its days is counted and left, and the run still deletes old files', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'watch-'));
+  t.after(() => fs.rmSync(root, { recursive: true }));
+  const raw = path.join(root, 'raw');
+  const out = path.join(root, 'out');
+  fs.mkdirSync(raw);
+  fs.mkdirSync(out);
+  fs.mkdirSync(path.join(raw, 'a-folder'));
+  fs.writeFileSync(path.join(raw, 'b.json'), JSON.stringify({ soul_format: 3, t: 1e12, goals: {} }));
+  for (const name of ['a-folder', 'b.json']) fs.utimesSync(path.join(raw, name), 1e9, 1e9); // long past its days
+  const line = JSON.parse(runFilter(raw, out, 2e12));
+  assert.equal(line.files.unknown, 1);
+  assert.deepEqual(fs.readdirSync(raw).sort(), ['.watch-filter-state.json', 'a-folder']);
+});
+
 test('a failed run prints a fixed line and nothing of its input, makes no folder and deletes nothing', (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'watch-'));
   t.after(() => fs.rmSync(root, { recursive: true }));

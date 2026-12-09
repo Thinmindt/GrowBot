@@ -167,7 +167,9 @@ copy for an agent seat that learns from Sprout's play:
   `gait`, `kind`, `post`, `adapter`, `reason`, `walk`, `why` (except on `ladder_drop`), and `r` on a
   `move_end` of kind `recover`. Any other value outside its list, range or shape, `ladder_drop`'s
   `why` and an `r` on any other move included, is dropped and counted, as is any key the script does
-  not keep.
+  not keep. Three are not counted: a `dir` outside the fold comes out `""`, a plan whose `for` matches
+  no want gives `wi` -1, and a walk header's `walk`, `gain`, `wheels`, `dropped_imu` or `dropped_pose`
+  that the page leaves `null` is left out.
 - **Times** are seconds from the session's start. A session is one page load: a walk file's load is
   its anchor's wall time less its page time, and its samples are already timed from the load. A
   snapshot or journal row goes to the latest load with a walk file before it, within 14 days. That may
@@ -184,7 +186,9 @@ copy for an agent seat that learns from Sprout's play:
   not, on every run until their raw files are gone. A snapshot written to a session before its own
   load's walk file arrived stays there once that session is kept. It shows again in its own session
   only if its raw file is still there when that walk file arrives.
-  `unanchored.jsonl` is rewritten on every run, so its rows go when their raw files do.
+  `unanchored.jsonl` is rewritten on every run, so its rows go when their raw files do. A folder or
+  link in the raw folder is counted as an `unknown` file on every run and left as it is: nothing in
+  it is read or deleted, so it is removed by hand.
 
 What each row holds:
 

@@ -414,8 +414,11 @@ export function runFilter(rawDir, outDir, now = Date.now()) {
   const docs = [];
   const oldFiles = [];
   const oldDocs = new Set();
-  for (const name of fs.readdirSync(rawDir)) {
+  for (const entry of fs.readdirSync(rawDir, { withFileTypes: true })) {
+    const name = entry.name;
     if (name.startsWith(STATE)) continue; // the state, and the copy a cut-off run left
+    // A folder or link is counted as an unknown file and left as it is: deleting it would stop the run.
+    if (!entry.isFile()) { docs.push(undefined); continue; }
     const file = path.join(rawDir, name);
     let doc;
     try { doc = JSON.parse(fs.readFileSync(file, 'utf8')); } catch {} // never logged: a parse error quotes its input
