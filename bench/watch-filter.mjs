@@ -22,7 +22,7 @@ const STATE = '.watch-filter-state.json'; // in the raw folder: the page loads s
 
 // ---- Value checks. Each returns the value to write, or undefined when the value fails. ----
 
-const num = (lo, hi) => (v) => (typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi ? v : undefined);
+const num = (lo, hi) => (v) => (typeof v === 'number' && v >= lo && v <= hi ? v : undefined);
 const flag = (v) => (v === 0 || v === 1 ? v : undefined);
 // A word from a closed set, or the value fails.
 const oneOf = (...words) => Object.assign((v) => words.find((w) => w === v), { words });
@@ -30,9 +30,12 @@ const oneOf = (...words) => Object.assign((v) => words.find((w) => w === v), { w
 const mapTo = (table) => Object.assign((v) => table.get(v) ?? 'other', { words: [...table.values()] });
 const same = (...words) => new Map(words.map((w) => [w, w]));
 
+// A string in lower case, else "". Not String(v): a parsed {"toString":0} would throw and stop every run.
+const lower = (v) => (typeof v === 'string' ? v.toLowerCase() : '');
+
 // The page's own direction fold (_moveMeasDir, next.html:4122): whole words only, else "".
 export function foldDir(v) {
-  const d = String(v ?? '').toLowerCase();
+  const d = lower(v);
   if (/^(f|fwd|forward|forwards|ahead|go|straight|walk|closer|toward|towards|screen[-_ ]?forward)$/.test(d)) return 'fwd';
   if (/^(b|bwd|back|backward|backwards|away|screen[-_ ]?backward)$/.test(d)) return 'back';
   if (/^(l|left|ccw|counterclockwise)$/.test(d)) return 'left';
@@ -107,7 +110,7 @@ export const STEP_KEYWORDS = [
   ['color', 'colour', 'rainbow', 'red', 'blue', 'green', 'yellow'],
 ];
 export function stepFamily(step) {
-  const s = String(step || '').toLowerCase();
+  const s = lower(step);
   const i = STEP_KEYWORDS.findIndex((words) => words.some((w) => s.includes(w)));
   return FAMILIES[i] ?? '';
 }
@@ -170,6 +173,7 @@ const POSE_CHECKS = [servo, servo, flag];
 // The calibration block, rebuilt from its numbers under the filter's own names.
 const CAL = [['L_OFF', 'l_off'], ['R_OFF', 'r_off'], ['L_SIGN', 'l_sign'], ['R_SIGN', 'r_sign'], ['IMU_SIGN', 'imu_sign']];
 const calValue = num(-180, 180);
+const HEADER_KEYS = ['format', 'walk', 'gait', 'end_why', 'gain', 'wheels', 'cal', 'anchor', 'dropped_imu', 'dropped_pose'];
 
 // Every string the filter can write, for the test that its output holds nothing else.
 export function vocabulary() {
@@ -177,7 +181,7 @@ export function vocabulary() {
     FROM, 'other', 'type', 't_s', 'session', 'walk', 'walk_files', 'walk_first', 'walk_last', 'walk_gaps',
     'gait', 'end_why', 'gain', 'wheels', 'cal', 'dropped_imu', 'dropped_pose', 'imu_fields', 'imu', 'pose_fields', 'pose',
     'snapshot', 'wi', 'steps', 'family', 'done', 'proof', 'sensor', 'claim', 'longing', 'fun',
-    'summary', 'tables', 'sessions', 'files', 'journal', 'unknown', 'refused', 'act', 'still', 'rows',
+    'summary', 'tables', 'sessions', 'files', 'journal', 'unknown', 'refused', 'act', 'still', 'rows', 'late_rows',
     'dropped_rows', 'dropped_keys', 'dropped_values', 'custom_walk', 'lab',
     ...IMU_FIELDS, ...POSE_FIELDS, ...CAL.map(([, to]) => to), ...STOCK_WALKS.values(), ...PACE_WALKS.values(),
   ];
@@ -225,6 +229,7 @@ function walkRow(doc, counts) {
   };
   const samples = (list, checks) => {
     const out = [];
+    if (!Array.isArray(list)) bump(counts.dropped_values, 'walk');
     for (const s of Array.isArray(list) ? list : []) {
       const vals = Array.isArray(s) && s.length === checks.length + 2 ? s.slice(2).map((v, i) => checks[i](v)) : [undefined];
       if (vals.includes(undefined) || pageMs(s[1]) === undefined) bump(counts.dropped_values, 'walk');
@@ -233,12 +238,18 @@ function walkRow(doc, counts) {
     return out;
   };
   const cal = {};
-  for (const [from, to] of CAL) {
-    if (!isObj(h.cal) || !Object.hasOwn(h.cal, from)) continue;
-    const v = calValue(h.cal[from]);
-    if (v === undefined) bump(counts.dropped_values, 'walk');
-    else cal[to] = v;
-  }
+  if (isObj(h.cal)) {
+    for (const [from, to] of CAL) {
+      if (!Object.hasOwn(h.cal, from)) continue;
+      const v = calValue(h.cal[from]);
+      if (v === undefined) bump(counts.dropped_values, 'walk');
+      else cal[to] = v;
+    }
+    bump(counts.dropped_keys, 'walk', Object.keys(h.cal).filter((k) => !CAL.some(([from]) => from === k)).length);
+  } else bump(counts.dropped_values, 'walk'); // the page always writes one (calNow(), next.html:12127)
+  // Keys the filter does not read, in the header and beside it.
+  bump(counts.dropped_keys, 'walk', Object.keys(h).filter((k) => !HEADER_KEYS.includes(k)).length);
+  bump(counts.dropped_keys, 'walk', Object.keys(doc).filter((k) => !['header', 'imu', 'pose'].includes(k)).length);
   const row = {
     type: 'walk', t_s: toS(h.anchor.perf_ms), walk: num(1, 1e6)(h.walk), gait: word(GAIT, h.gait),
     end_why: word(END_WHY.words, h.end_why), gain: num(0, 5)(h.gain), wheels: flag(h.wheels), cal,
@@ -270,11 +281,16 @@ function snapshotRow(doc, counts) {
     if (v === undefined) bump(counts.dropped_values, 'snapshot');
     else fun.push(v);
   }
-  const row = { type: 'snapshot', wi: wants.indexOf(ladder.for), steps, fun };
+  const row = { type: 'snapshot', steps, fun };
+  // The page keeps four wants (soul.js:658-679), but an imported soul is taken whole (soul.js:872).
+  const wi = num(-1, 3)(wants.indexOf(ladder.for));
+  if (wi === undefined) bump(counts.dropped_values, 'snapshot');
+  else row.wi = wi;
   const longing = num(0, 1)(g.longing);
   if (longing === undefined) bump(counts.dropped_values, 'snapshot');
   else row.longing = longing;
   bump(counts.dropped_keys, 'snapshot', Object.keys(g).filter((k) => !['wants', 'ladder', 'funLog', 'longing'].includes(k)).length);
+  bump(counts.dropped_keys, 'snapshot', Object.keys(doc).filter((k) => !['soul_format', 't', 'goals'].includes(k)).length);
   return row;
 }
 
@@ -293,12 +309,15 @@ function classify(doc) {
 // docs: the parsed raw files (undefined for one that did not parse). loads: the page loads (wall ms) seen
 // on earlier runs, in session order, so a session keeps its number. A session is one page load: a walk
 // file's load is its anchor's wall time less its page time, and walk files within SAME_LOAD_MS of one load
-// share it. Times are seconds from that load. A snapshot or journal row goes to the latest load before it;
-// with none, it goes to `unanchored`, with no time.
-export function filterAll(docs, loads = []) {
+// share it. Times are seconds from that load. A snapshot or journal row goes to the latest load before it,
+// which may be an earlier load than its own, since a load with no walk file is never seen; with none, it
+// goes to `unanchored`, with no time. A session whose load is more than KEEP_DAYS before `now` is left out
+// and its rows are counted as late: its raw files may be going, and the file it has holds them all. A raw
+// file arrives after its load, so until then none of a session's files is past its days.
+export function filterAll(docs, loads = [], now = -Infinity) {
   const counts = {
     files: { walk: 0, snapshot: 0, journal: 0, unknown: 0 }, refused: { act: 0, still: 0 },
-    rows: 0, dropped_rows: {}, dropped_keys: {}, dropped_values: {}, other: {},
+    rows: 0, late_rows: 0, dropped_rows: {}, dropped_keys: {}, dropped_values: {}, other: {},
   };
   loads = [...loads];
   const walks = [];
@@ -330,19 +349,25 @@ export function filterAll(docs, loads = []) {
   const sessions = new Map(); // session number -> its rows
   const rowsOf = (n) => sessions.get(n) ?? sessions.set(n, []).get(n);
   for (const doc of walks) rowsOf(findLoad(loadOf(doc)) + 1).push(walkRow(doc, counts));
-  for (const [n, rows] of sessions) {
-    const nums = new Set(rows.map((r) => r.walk).filter((w) => w !== undefined));
-    const last = Math.max(0, ...nums);
-    // A gap is a walk number below the last one seen with no file: a walk that never arrived.
-    rows.unshift({ type: 'session', t_s: 0, session: n, walk_files: rows.length, walk_first: Math.min(last, ...nums), walk_last: last, walk_gaps: last - nums.size });
-  }
   const unanchored = [];
   for (const [ms, row] of timed) {
     const before = loads.map((l, i) => [l, i + 1]).filter(([l]) => l <= ms).sort((a, b) => b[0] - a[0])[0];
     if (before) rowsOf(before[1]).push({ type: row.type, t_s: toS(ms - before[0]), ...row });
     else unanchored.push(row);
   }
-  for (const rows of sessions.values()) rows.sort((a, b) => a.t_s - b.t_s); // stable: the session row stays first
+  for (const [n, rows] of sessions) {
+    if (now - loads[n - 1] > KEEP_DAYS * 864e5) {
+      counts.late_rows += rows.length;
+      sessions.delete(n);
+      continue;
+    }
+    const walkRows = rows.filter((r) => r.type === 'walk');
+    const nums = new Set(walkRows.map((r) => r.walk).filter((w) => w !== undefined));
+    const last = Math.max(0, ...nums);
+    rows.sort((a, b) => a.t_s - b.t_s);
+    // A gap is a walk number below the last one seen with no file: a walk that never arrived.
+    rows.unshift({ type: 'session', t_s: 0, session: n, tables: FROM, walk_files: walkRows.length, walk_first: Math.min(last, ...nums), walk_last: last, walk_gaps: last - nums.size });
+  }
   counts.rows = [...sessions.values(), unanchored].reduce((n, rows) => n + rows.length, 0);
   return { sessions, unanchored, loads, summary: { type: 'summary', tables: FROM, sessions: sessions.size, ...counts } };
 }
@@ -351,30 +376,36 @@ export function filterAll(docs, loads = []) {
 
 const jsonl = (rows) => rows.map((r) => `${JSON.stringify(r)}\n`).join('');
 
-// One run: drop raw files past KEEP_DAYS, filter the rest, rewrite each session's file, and append the
-// summary line to runs.jsonl. A session whose raw files are all gone keeps the file it had.
+// One run: filter the raw files within KEEP_DAYS, rewrite each session's file, append the summary line
+// to runs.jsonl, then delete the raw files past KEEP_DAYS. The output folder must exist: a wrong path
+// fails instead of writing where nothing reads it.
 export function runFilter(rawDir, outDir, now = Date.now()) {
   const statePath = path.join(rawDir, STATE);
-  let loads = [];
+  let state = { loads: [] }; // no state yet: every load is new
   try {
-    loads = JSON.parse(fs.readFileSync(statePath, 'utf8')).loads;
-  } catch {} // no state yet: every load is new
+    state = JSON.parse(fs.readFileSync(statePath, 'utf8'));
+  } catch (e) {
+    if (e.code !== 'ENOENT') throw e;
+  }
+  // Without the loads seen before, sessions would be numbered again from 1, over the files of old ones.
+  if (!Array.isArray(state.loads)) throw new Error('state');
 
   const docs = [];
+  const old = [];
   for (const name of fs.readdirSync(rawDir)) {
     const file = path.join(rawDir, name);
     if (name === STATE) continue;
-    if (now - fs.statSync(file).mtimeMs > KEEP_DAYS * 864e5) { fs.rmSync(file); continue; }
+    if (now - fs.statSync(file).mtimeMs > KEEP_DAYS * 864e5) { old.push(file); continue; }
     try { docs.push(JSON.parse(fs.readFileSync(file, 'utf8'))); } catch { docs.push(undefined); } // never logged: a parse error quotes its input
   }
 
-  const result = filterAll(docs, loads);
-  fs.mkdirSync(outDir, { recursive: true });
+  const result = filterAll(docs, state.loads, now);
   for (const [n, rows] of result.sessions) fs.writeFileSync(path.join(outDir, `session-${String(n).padStart(4, '0')}.jsonl`), jsonl(rows));
   fs.writeFileSync(path.join(outDir, 'unanchored.jsonl'), jsonl(result.unanchored));
   fs.writeFileSync(statePath, JSON.stringify({ loads: result.loads }));
   const line = JSON.stringify(result.summary);
   fs.appendFileSync(path.join(outDir, 'runs.jsonl'), `${line}\n`);
+  for (const file of old) fs.rmSync(file);
   return line;
 }
 

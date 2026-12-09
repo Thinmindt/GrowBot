@@ -166,29 +166,38 @@ copy for an agent seat that learns from Sprout's play:
   have no word for comes out `other`.
 - **Times** are seconds from the session's start. A session is one page load: a walk file's load is
   its anchor's wall time less its page time, and its samples are already timed from the load. A
-  snapshot or journal row goes to the latest load before it; with none, it goes to `unanchored.jsonl`
-  with no time. No wall-clock time is written. Session numbers are kept across runs in
-  `.watch-filter-state.json` in the raw folder.
-- **Raw files are deleted after 14 days**, at the next run. Each run rewrites the session files it has
-  raw files for, so a fix to the tables is applied by running it again; a session whose raw files are
-  gone keeps its file.
+  snapshot or journal row goes to the latest load with a walk file before it. That may be an earlier
+  load than its own, since a load with no walk file (Sprout opened without `?imulog=1`) leaves no
+  trace, so a large `t_s` on a snapshot can mean a later visit. With no load before it, a row goes to
+  `unanchored.jsonl` with no time. No wall-clock time is written. Session numbers are kept across runs
+  in `.watch-filter-state.json` in the raw folder; a run stops if that file is there and unreadable.
+  Deleting it numbers sessions from 1 again, over the old files.
+- **Raw files are deleted after 14 days**, at the end of the next run that succeeds. While a session's
+  load is less than 14 days old, each run rewrites its file from its raw files, so a fix to the tables
+  is applied by running it again. After that its file is kept as it is, and rows that still arrive for
+  it are counted as `late_rows`, not written. `unanchored.jsonl` is rewritten on every run, so its
+  rows go when their raw files do.
 
 What each row holds:
 
 | `type` | Fields |
 |---|---|
-| `session` | `session`, `walk_files`, `walk_first`, `walk_last`, `walk_gaps` (walk numbers below the last with no file) |
+| `session` | `session`, `tables` (the commit the tables were read from), `walk_files`, `walk_first`, `walk_last`, `walk_gaps` (walk numbers below the last with no file) |
 | `walk` | `walk` (its number in the load), `gait` (`forward`, `spin_left`, `spin_right`, `screen_backward`, else `other`; a saved walk is `forward`), `end_why`, `gain`, `wheels`, `cal`, `dropped_imu`, `dropped_pose`, `imu` and `pose` as rows of `imu_fields` and `pose_fields` |
 | `snapshot` | `wi` (which want the plan serves, by index, -1 if none), `steps` (`family` by the page's keyword lists, `done`, and for a done step `proof`: `sensor` or `claim`), `longing`, `fun` |
 | journal rows | `move_end`, `walk_start`, `walk_end`, `gait_abort`, `custom_walk_fallback`, `ladder_set`, `rung`, `rung_no`, `ladder_drop`, `goal_self`, `goal_swap`, `think` (`gd` only), `reflex_fire`, `recover_end`, `recover_auto_outcome`, each with the fields in `ROWS`. Every `dir` is folded to `fwd`, `back`, `left`, `right` or `""`; a walk's id is never written, only `walk` from its sha (a stock walk's name, else `custom_walk` or `other`) |
 
-The summary line counts files by kind, refused files, rows written, and rows, keys and values dropped
-or written as `other`, by row type, with `unknown` for any type the tables do not name. The tables
-were read from commit `ba2e836a` of this fork (`tables` in the summary), so a code the page adds later
-shows up as a rise in `other`. A failed run prints only `watch filter failed`, since an error message
-can quote a raw file.
+The summary line counts files by kind, refused files, rows written, late rows, and rows, keys and
+values dropped or written as `other`, by row type (`walk` and `snapshot` for the files), with
+`unknown` for any type the tables do not name. The tables were read from commit `ba2e836a` of this
+fork (`tables` in the summary and on each session row), so a code the page adds later shows up as a
+rise in `other`. A failed run prints only `watch filter failed`, since an error message can quote a
+raw file, and deletes no raw file.
 
-Run it after files arrive, or on a timer:
+Make the output folder first; the script will not make it, so a wrong path fails. Run it once a day
+at a set hour, not when files arrive: the output files' times are visible wherever the folder is
+mounted, and a run on arrival would show when someone was playing. A daily run still shows which
+day a session's file first appeared.
 
 ```bash
 node bench/watch-filter.mjs <raw folder> <output folder>
@@ -201,5 +210,6 @@ node --test bench/*.test.mjs
 ```
 
 The watch filter's tests use only the made-up files in `bench/fixtures/watch/`, in the page's own
-shapes. The planted-string test adds sentences, zero-width and Unicode tag characters to every field
-and key and checks that none reaches the output.
+shapes. The planted-string test adds sentences, zero-width and Unicode tag characters and emoji to
+every field and key, except the ones that say what a file or row is (`format`, `soul_format`, `e`,
+`t`, `anchor`), and checks that none reaches the output.

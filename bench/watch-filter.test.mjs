@@ -23,7 +23,7 @@ test('positive control: the known-good fixtures give exactly the expected rows',
   const { sessions, unanchored, summary } = filterAll(fixtures());
   assert.deepEqual([...sessions.keys()], [1, 2]);
   assert.deepEqual(sessions.get(1), [
-    { type: 'session', t_s: 0, session: 1, walk_files: 3, walk_first: 1, walk_last: 4, walk_gaps: 1 },
+    { type: 'session', t_s: 0, session: 1, tables: FROM, walk_files: 3, walk_first: 1, walk_last: 4, walk_gaps: 1 },
     walkRow({ t_s: 12, walk: 1, gait: 'forward', gain: 0.99, cal: CAL,
       imu: [[12.001, 0.12, -9.71, 1.03, 0.5, -1.25, 3.5, 182.4, -84.2, 1.7], [12.018, 0.2, -9.68, 1.1, 0.75, -2, 4, 182.6, -84.1, 1.6]],
       pose: [[12.01, 96, 84, 1], [12.043, 99, 81, 0]] }),
@@ -58,7 +58,7 @@ test('positive control: the known-good fixtures give exactly the expected rows',
     { type: 'reflex_fire', t_s: 67, trig: 'tap', act: 'trill' },
   ]);
   assert.deepEqual(sessions.get(2), [
-    { type: 'session', t_s: 0, session: 2, walk_files: 2, walk_first: 1, walk_last: 2, walk_gaps: 0 },
+    { type: 'session', t_s: 0, session: 2, tables: FROM, walk_files: 2, walk_first: 1, walk_last: 2, walk_gaps: 0 },
     walkRow({ t_s: 5, walk: 1, gait: 'spin_left', imu: [[5.001, 0.3, -9.7, 0.9, 1, 2, -120, 200, -83, 2]], pose: [[5.002, 60, 60, 1]] }),
     // A walk saved from Try my walk: its file says screen_forward, like stock, so it comes out forward.
     walkRow({ t_s: 20, walk: 2, gait: 'forward', gain: 0.99, cal: CAL, imu: [[20.001, 0.1, -9.7, 1, 0, -1, 2, 181, -84, 1]], pose: [[20.002, 95, 85, 1]] }),
@@ -68,6 +68,14 @@ test('positive control: the known-good fixtures give exactly the expected rows',
   assert.deepEqual(summary.files, { walk: 5, snapshot: 1, journal: 1, unknown: 0 });
   assert.deepEqual(summary.refused, { act: 1, still: 1 });
   assert.equal(summary.rows, 35);
+  assert.deepEqual(summary.dropped_rows, { unknown: 2 }); // the say and user rows
+  // Eight header keys the filter does not read in each walk file (app, units, axes, post_walk, ...); ten
+  // keys beside goals and six in it in the snapshot; and the journal fields that are not kept.
+  assert.deepEqual(summary.dropped_keys, {
+    walk: 40, snapshot: 16, think: 6, walk_start: 16, walk_end: 29, move_end: 18, gait_abort: 3, custom_walk_fallback: 1,
+    recover_end: 6, recover_auto_outcome: 5, goal_self: 4, goal_swap: 2,
+  });
+  assert.equal(summary.late_rows, 0);
   assert.deepEqual(summary.dropped_values, { walk: 1, move_end: 1 }); // the out-of-range sample; r on a walk
   assert.deepEqual(summary.other, { walk: 1, recover_end: 2 }); // the diy gait; the lab why and the exception
 });
@@ -177,12 +185,15 @@ test('the summary counts dropped rows, keys and values by the table\'s kinds, el
       { t: 3.5, e: 'ladder_drop', why: 'rotated' }, // nothing dropped, so no count of its own
       { t: 4, e: 'walk_end', why: 'a new code', sha: 'ffffffffffffffff' }, // a why and a walk the tables have no word for
     ],
-    { soul_format: 3, t: 5, goals: { longing: 'high', funLog: [{ fun: 2 }], owner: 'Sam' } }, // two values that fail, one key
+    // Three values that fail (longing, a fun, a want past the fourth), a key in goals and one beside it.
+    { soul_format: 3, t: 5, persona: 'p', goals: { longing: 'high', funLog: [{ fun: 2 }], owner: 'Sam', wants: ['a', 'b', 'c', 'd', 'e', 'f'], ladder: { for: 'f', rungs: [] } } },
     { t: 5, hello: 1 }, // a time is not enough to be a snapshot
     { header: { format: 'growbot-imulog-1', gait: 'spin_left', anchor: { wall_ms: '1e12', perf_ms: 10 } } }, // no wall time
-    { header: { format: 'growbot-imulog-1', walk: 1, gait: 'spin_left', end_why: 'done', anchor: { wall_ms: 1e12, perf_ms: 10 }, cal: { L_OFF: 'two' } },
-      imu: [[0, 11, 1, 2, 3], [1, '12', 0, 0, 0, 0, 0, 0, 0, 0, 0], [2, 13, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]], pose: [] }, // short, timed by a string, long
+    // Keys dropped in the header, beside it and in cal; samples short, timed by a string, long.
+    { header: { format: 'growbot-imulog-1', walk: 1, gait: 'spin_left', end_why: 'done', anchor: { wall_ms: 1e12, perf_ms: 10 }, cal: { L_OFF: 'two', Q: 1 }, zz: 1 },
+      imu: [[0, 11, 1, 2, 3], [1, '12', 0, 0, 0, 0, 0, 0, 0, 0, 0], [2, 13, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]], pose: [], yy: 2 },
     { header: { format: 'growbot-imulog-1', gait: 'spin_left', anchor: { wall_ms: 1e12, perf_ms: -5 } } }, // no page time
+    { header: { format: 'growbot-imulog-1', gait: 'spin_left' } }, // no anchor
     { soul_format: 3, t: 'soon' }, // a snapshot with no time
     { header: { format: 'growbot-imulog-1', gait: 'act' } },
     { header: { format: 'growbot-imulog-1', gait: 'still' } },
@@ -191,10 +202,81 @@ test('the summary counts dropped rows, keys and values by the table\'s kinds, el
   ]);
   assert.deepEqual(summary, {
     type: 'summary', tables: FROM, sessions: 1,
-    files: { walk: 1, snapshot: 1, journal: 1, unknown: 6 }, refused: { act: 1, still: 1 }, rows: 7,
-    dropped_rows: { unknown: 1, rung: 1 }, dropped_keys: { think: 2, walk_end: 1, snapshot: 1 },
-    dropped_values: { think: 1, walk: 4, snapshot: 2 }, other: { walk_end: 2 },
+    files: { walk: 1, snapshot: 1, journal: 1, unknown: 7 }, refused: { act: 1, still: 1 }, rows: 7, late_rows: 0,
+    dropped_rows: { unknown: 1, rung: 1 }, dropped_keys: { think: 2, walk_end: 1, snapshot: 2, walk: 3 },
+    dropped_values: { think: 1, walk: 4, snapshot: 3 }, other: { walk_end: 2 },
   });
+});
+
+test('a kept file of an odd shape is dropped and counted, never thrown', () => {
+  const L = 1e12;
+  const { sessions, unanchored, summary } = filterAll([
+    { header: { format: 'growbot-imulog-1', gait: 'spin_left', end_why: 'done', anchor: { wall_ms: L + 10, perf_ms: 10 }, cal: 7 }, imu: 5, pose: 'x' }, // no walk number
+    { soul_format: 3, t: L + 1 }, // no goals
+    { soul_format: 3, t: L + 2, goals: { ladder: { rungs: [null, { step: { toString: 0 }, done: 1 }] } } }, // no funLog
+    { soul_format: 3, t: L + 3, goals: { funLog: [null] } },
+    [null, { t: Infinity, e: 'think', gd: 'new' }, { t: L + 4, e: 'recover_end', why: 5 }, { t: L + 5, e: 'walk_end', sha: { toString: 0 }, dir: { toString: 0 } }],
+  ]);
+  assert.deepEqual(sessions.get(1), [
+    { type: 'session', t_s: 0, session: 1, tables: FROM, walk_files: 1, walk_first: 0, walk_last: 0, walk_gaps: 0 },
+    { type: 'snapshot', t_s: 0.001, wi: -1, steps: [], fun: [] },
+    { type: 'snapshot', t_s: 0.002, wi: -1, steps: [{ family: '', done: 0 }, { family: '', done: 1, proof: 'claim' }], fun: [] },
+    { type: 'snapshot', t_s: 0.003, wi: -1, steps: [], fun: [] },
+    { type: 'recover_end', t_s: 0.004, why: 'other', adapter: 'lab' },
+    { type: 'walk_end', t_s: 0.005, dir: '', walk: 'other' },
+    walkRow({ t_s: 0.01, gait: 'spin_left', cal: {}, dropped_imu: undefined, dropped_pose: undefined, wheels: undefined, imu: [], pose: [] }),
+  ].map((r) => JSON.parse(JSON.stringify(r))));
+  assert.deepEqual(unanchored, []);
+  assert.deepEqual(summary.dropped_rows, { unknown: 1, think: 1 });
+  // cal, imu and pose that are not an object or a list; three missing longings and a fun that is not one.
+  assert.deepEqual(summary.dropped_values, { walk: 3, snapshot: 4 });
+});
+
+test('a session past its days keeps its file, though some of its raw files are gone', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'watch-'));
+  t.after(() => fs.rmSync(root, { recursive: true }));
+  const raw = path.join(root, 'raw');
+  const out = path.join(root, 'out');
+  fs.mkdirSync(raw);
+  fs.mkdirSync(out);
+  const L = 1796500000000;
+  for (const walk of [1, 2]) {
+    fs.writeFileSync(path.join(raw, `w${walk}.json`), JSON.stringify({ header: { format: 'growbot-imulog-1', walk, gait: 'spin_left', end_why: 'done', anchor: { wall_ms: L + walk * 1000, perf_ms: walk * 1000 } }, imu: [], pose: [] }));
+  }
+  fs.writeFileSync(path.join(raw, 'snap.json'), JSON.stringify({ soul_format: 3, t: L + 60000, goals: {} }));
+  const age = (name, ms) => fs.utimesSync(path.join(raw, name), ms / 1000, ms / 1000);
+  // Walk 1 arrived an hour after the load, walk 2 a day after, the snapshot two days after.
+  age('w1.json', L + 36e5);
+  age('w2.json', L + 864e5);
+  age('snap.json', L + 2 * 864e5);
+  runFilter(raw, out, L + 3 * 864e5);
+  const first = fs.readFileSync(path.join(out, 'session-0001.jsonl'), 'utf8');
+  runFilter(raw, out, L + (KEEP_DAYS + 0.5) * 864e5); // walk 1 is past its days
+  const line = runFilter(raw, out, L + (KEEP_DAYS + 1.5) * 864e5); // and walk 2; the snapshot is left
+  assert.equal(fs.readFileSync(path.join(out, 'session-0001.jsonl'), 'utf8'), first);
+  assert.deepEqual(fs.readdirSync(raw).sort(), ['.watch-filter-state.json', 'snap.json']);
+  assert.equal(JSON.parse(line).late_rows, 1); // the snapshot, not written again
+});
+
+test('a state file that does not read as page loads stops the run and leaves the output as it was', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'watch-'));
+  t.after(() => fs.rmSync(root, { recursive: true }));
+  const raw = path.join(root, 'raw');
+  const out = path.join(root, 'out');
+  fs.mkdirSync(raw);
+  fs.mkdirSync(out);
+  const walkFile = (name, wall, gait) => fs.writeFileSync(path.join(raw, name), JSON.stringify({ header: { format: 'growbot-imulog-1', walk: 1, gait, end_why: 'done', anchor: { wall_ms: wall, perf_ms: 1000 } }, imu: [], pose: [] }));
+  walkFile('a.json', 1796500000000, 'spin_left');
+  runFilter(raw, out, 1796600000000);
+  const first = fs.readFileSync(path.join(out, 'session-0001.jsonl'), 'utf8');
+  fs.rmSync(path.join(raw, 'a.json'));
+  walkFile('b.json', 1796700000000, 'spin_right');
+  for (const state of ['{"loads":[1796', '{}']) {
+    fs.writeFileSync(path.join(raw, '.watch-filter-state.json'), state);
+    const cli = spawnSync(process.execPath, [path.join(here, 'watch-filter.mjs'), raw, out], { encoding: 'utf8' });
+    assert.equal(cli.status, 1, state);
+    assert.equal(fs.readFileSync(path.join(out, 'session-0001.jsonl'), 'utf8'), first);
+  }
 });
 
 // ---- The tables ----
@@ -238,8 +320,9 @@ test('a run keeps session numbers across runs, deletes raw files past 14 days, a
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'watch-'));
   t.after(() => fs.rmSync(root, { recursive: true }));
   const raw = path.join(root, 'raw');
-  const out = path.join(root, 'out', 'pace');
+  const out = path.join(root, 'out');
   fs.mkdirSync(raw);
+  fs.mkdirSync(out);
   const walkFile = (name, wall, gait = 'spin_left') => {
     fs.writeFileSync(path.join(raw, name), JSON.stringify({ header: { format: 'growbot-imulog-1', walk: 1, gait, end_why: 'done', anchor: { wall_ms: wall, perf_ms: 1000 } }, imu: [], pose: [] }));
   };
@@ -262,9 +345,17 @@ test('a run keeps session numbers across runs, deletes raw files past 14 days, a
   assert.equal(fs.readFileSync(path.join(out, 'runs.jsonl'), 'utf8').trim().split('\n').at(-1), line);
 });
 
-test('a failed run prints a fixed line and nothing of its input', () => {
-  const cli = spawnSync(process.execPath, [path.join(here, 'watch-filter.mjs'), path.join(os.tmpdir(), 'no-such-raw-folder')], { encoding: 'utf8' });
+test('a failed run prints a fixed line and nothing of its input, makes no folder and deletes nothing', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'watch-'));
+  t.after(() => fs.rmSync(root, { recursive: true }));
+  const old = path.join(root, 'old.json');
+  fs.writeFileSync(old, JSON.stringify({ say: PLANTS[0] }));
+  fs.utimesSync(old, 1e9, 1e9); // long past its days
+  const out = path.join(root, 'no-such-output-folder');
+  const cli = spawnSync(process.execPath, [path.join(here, 'watch-filter.mjs'), root, out], { encoding: 'utf8' });
   assert.equal(cli.status, 1);
   assert.equal(cli.stdout, '');
   assert.equal(cli.stderr, 'watch filter failed\n');
+  assert.ok(!fs.existsSync(out));
+  assert.ok(fs.existsSync(old));
 });
