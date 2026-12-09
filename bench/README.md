@@ -148,8 +148,58 @@ SHA-256 of the page and the module:
 cat bench/pages/ar-camera.html bench/pages/ar-camera.mjs | sha256sum | cut -c1-12
 ```
 
+## The watch filter
+
+[watch-filter.mjs](watch-filter.mjs) is a separate script, not part of the server, and the server
+never reads its folders. It takes what Sprout's page downloads on the phone and writes a cut-down
+copy for an agent seat that learns from Sprout's play:
+
+- **In (the raw folder):** walk files (open Sprout with `?imulog=1`; one `imu-walk-<n>-<time>.json` per
+  walk), soul snapshots (`growbot-soul-snapshot.json`, from the MIND tab), and journal rows (a JSON
+  array of the page's `{t, e, ...}` rows, for a journal feed that does not exist yet). Files are told
+  apart by what is in them, not by name. `?imulog=act` and `?imulog=still` files are refused whole.
+  The raw folder holds the person's words in clear (the snapshot keeps the last exchanges and a day
+  log), so it must sit where no seat can mount it.
+- **Out (the output folder):** one `session-<n>.jsonl` per page load, `unanchored.jsonl`, and
+  `runs.jsonl`, one summary line per run. Every string in them is a word from the script's own
+  tables and every number passed a range check; nothing is copied from the input. A value the tables
+  have no word for comes out `other`.
+- **Times** are seconds from the session's start. A session is one page load: a walk file's load is
+  its anchor's wall time less its page time, and its samples are already timed from the load. A
+  snapshot or journal row goes to the latest load before it; with none, it goes to `unanchored.jsonl`
+  with no time. No wall-clock time is written. Session numbers are kept across runs in
+  `.watch-filter-state.json` in the raw folder.
+- **Raw files are deleted after 14 days**, at the next run. Each run rewrites the session files it has
+  raw files for, so a fix to the tables is applied by running it again; a session whose raw files are
+  gone keeps its file.
+
+What each row holds:
+
+| `type` | Fields |
+|---|---|
+| `session` | `session`, `walk_files`, `walk_first`, `walk_last`, `walk_gaps` (walk numbers below the last with no file) |
+| `walk` | `walk` (its number in the load), `gait` (`forward`, `spin_left`, `spin_right`, `screen_backward`, else `other`; a saved walk is `forward`), `end_why`, `gain`, `wheels`, `cal`, `dropped_imu`, `dropped_pose`, `imu` and `pose` as rows of `imu_fields` and `pose_fields` |
+| `snapshot` | `wi` (which want the plan serves, by index, -1 if none), `steps` (`family` by the page's keyword lists, `done`, and for a done step `proof`: `sensor` or `claim`), `longing`, `fun` |
+| journal rows | `move_end`, `walk_start`, `walk_end`, `gait_abort`, `custom_walk_fallback`, `ladder_set`, `rung`, `rung_no`, `ladder_drop`, `goal_self`, `goal_swap`, `think` (`gd` only), `reflex_fire`, `recover_end`, `recover_auto_outcome`, each with the fields in `ROWS`. Every `dir` is folded to `fwd`, `back`, `left`, `right` or `""`; a walk's id is never written, only `walk` from its sha (a stock walk's name, else `custom_walk` or `other`) |
+
+The summary line counts files by kind, refused files, rows written, and rows, keys and values dropped
+or written as `other`, by row type, with `unknown` for any type the tables do not name. The tables
+were read from commit `ba2e836a` of this fork (`tables` in the summary), so a code the page adds later
+shows up as a rise in `other`. A failed run prints only `watch filter failed`, since an error message
+can quote a raw file.
+
+Run it after files arrive, or on a timer:
+
+```bash
+node bench/watch-filter.mjs <raw folder> <output folder>
+```
+
 ## Tests
 
 ```bash
 node --test bench/*.test.mjs
 ```
+
+The watch filter's tests use only the made-up files in `bench/fixtures/watch/`, in the page's own
+shapes. The planted-string test adds sentences, zero-width and Unicode tag characters to every field
+and key and checks that none reaches the output.
