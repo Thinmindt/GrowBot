@@ -176,8 +176,8 @@ test('every dir comes out as one of the five fold words or not at all', () => {
 
 // ---- The summary line ----
 
-test('the summary counts dropped rows, keys and values by the table\'s kinds, else unknown, and refused files', () => {
-  const { summary } = filterAll([
+function summaryDocs() {
+  return [
     [
       { t: 1, e: 'think', gd: 'new', moved: 'walk:x', snd: 'la' }, // two keys dropped
       { t: 2, e: 'think', gd: 'Thinking hard' }, // a value that fails
@@ -200,7 +200,11 @@ test('the summary counts dropped rows, keys and values by the table\'s kinds, el
     { header: { format: 'growbot-imulog-1', gait: 'still' } },
     { hello: 1 },
     undefined, // a file that did not parse
-  ]);
+  ];
+}
+
+test('the summary counts dropped rows, keys and values by the table\'s kinds, else unknown, and refused files', () => {
+  const { summary } = filterAll(summaryDocs());
   assert.deepEqual(summary, {
     type: 'summary', tables: FROM, sessions: 1,
     files: { walk: 1, snapshot: 1, journal: 1, unknown: 7 }, refused: { act: 1, still: 1 }, rows: 7, late_rows: 0,
@@ -209,9 +213,9 @@ test('the summary counts dropped rows, keys and values by the table\'s kinds, el
   });
 });
 
-test('a kept file of an odd shape is dropped and counted, never thrown', () => {
+function oddDocs() {
   const L = 1e12;
-  const { sessions, unanchored, summary } = filterAll([
+  return [
     { header: { format: 'growbot-imulog-1', gait: 'spin_left', end_why: 'done', anchor: { wall_ms: L + 10, perf_ms: 10 }, cal: 7 }, imu: 5, pose: 'x' }, // no walk number
     { soul_format: 3, t: L + 1 }, // no goals
     // Three rungs that are not a step (no object, no string, no true or false), one kept with a key
@@ -220,7 +224,11 @@ test('a kept file of an odd shape is dropped and counted, never thrown', () => {
     { soul_format: 3, t: L + 3, goals: { ladder: 7, funLog: [null] } }, // no ladder, a fun that is not one, no longing
     { soul_format: 3, t: L + 4, goals: { ladder: { for: 'a', rungs: 7 }, wants: 'a', funLog: 7, longing: 0.5 } }, // no rungs, wants or funLog
     [null, { t: Infinity, e: 'think', gd: 'new' }, { t: L + 4, e: 'recover_end', why: 5 }, { t: L + 5, e: 'walk_end', sha: { toString: 0 }, dir: { toString: 0 } }],
-  ]);
+  ];
+}
+
+test('a kept file of an odd shape is dropped and counted, never thrown', () => {
+  const { sessions, unanchored, summary } = filterAll(oddDocs());
   assert.deepEqual(sessions.get(1), [
     { type: 'session', t_s: 0, session: 1, tables: FROM, walk_files: 1, walk_first: 0, walk_last: 0, walk_gaps: 0 },
     { type: 'snapshot', t_s: 0.001, steps: [], fun: [] },
