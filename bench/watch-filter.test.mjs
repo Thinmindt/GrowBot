@@ -136,14 +136,15 @@ function plantedDocs() {
   return [...docs, ...fixtures().map(swap), ...nearMissDocs(), { [`unknown${sentence}`]: sentence }, sentence];
 }
 // A walk file and a snapshot holding, at each listed place, a case variant, a trailing space and a
-// zero-width character inside of every key on its list, and none of the keys themselves.
+// zero-width character inside of every key on its list, and none of the keys themselves; and two listed
+// keys at a place whose list does not hold them (app beside the header, owner beside goals).
 const nearMisses = (place) => Object.fromEntries(Object.keys(KEY_LIST[place])
   .flatMap((k) => [`${k[0].toUpperCase()}${k.slice(1)}`, `${k} `, `${k[0]}\u200b${k.slice(1)}`]).map((k) => [k, 1]));
 function nearMissDocs() {
   return [
-    { header: { format: 'growbot-imulog-1', walk: 1, gait: 'spin_left', end_why: 'done', anchor: { wall_ms: 1e12, perf_ms: 10 }, cal: {}, ...nearMisses('walk_header') }, imu: [], pose: [] },
+    { header: { format: 'growbot-imulog-1', walk: 1, gait: 'spin_left', end_why: 'done', anchor: { wall_ms: 1e12, perf_ms: 10 }, cal: {}, ...nearMisses('walk_header') }, imu: [], pose: [], app: 1 },
     {
-      soul_format: 3, t: 1e12 + 1, ...nearMisses('snapshot'),
+      soul_format: 3, t: 1e12 + 1, ...nearMisses('snapshot'), owner: 1,
       goals: { wants: [], longing: 0.5, ...nearMisses('snapshot_goals'), ladder: { for: '', rungs: [], ...nearMisses('snapshot_ladder') }, funLog: [{ fun: 0.5, ...nearMisses('snapshot_fun') }] },
     },
   ];
@@ -171,10 +172,10 @@ test('planted strings give zero hits in the output, the summary line and what th
   }
 });
 
-test('near misses of the listed keys are counted by place, never named', () => {
+test('near misses of the listed keys, and listed keys at another place, are counted by place, never named', () => {
   const { summary } = filterAll(nearMissDocs());
-  assert.deepEqual(summary.dropped_listed, {});
-  assert.deepEqual(summary.dropped_unlisted, Object.fromEntries(Object.entries(KEY_LIST).map(([place, keys]) => [place, 3 * Object.keys(keys).length])));
+  const nearMissCounts = Object.fromEntries(Object.entries(KEY_LIST).map(([place, keys]) => [place, 3 * Object.keys(keys).length]));
+  assert.deepEqual(summary.dropped_unlisted, { ...nearMissCounts, snapshot: nearMissCounts.snapshot + 1, walk: 1 });
 });
 
 // ---- Own words only ----
@@ -223,8 +224,9 @@ function summaryDocs() {
     { soul_format: 3, t: 5, persona: 'p', goals: { longing: 'high', funLog: [{ fun: 2 }], owner: 'the person', wants: ['a', 'b', 'c', 'd', 'e', 'f'], ladder: { for: 'f', rungs: [] } } },
     { t: 5, hello: 1 }, // a time is not enough to be a snapshot
     { header: { format: 'growbot-imulog-1', gait: 'spin_left', anchor: { wall_ms: '1e12', perf_ms: 10 } } }, // no wall time
-    // Keys dropped in the header, beside it and in cal; samples short, timed by a string, long.
-    { header: { format: 'growbot-imulog-1', walk: 1, gait: 'spin_left', end_why: 'done', anchor: { wall_ms: 1e12, perf_ms: 10, q: 1 }, cal: { L_OFF: 'two', Q: 1 }, zz: 1 },
+    // Keys dropped in the header, beside it and in cal; samples short, timed by a string, long; a gain out of
+    // range and an end_why the tables have no word for.
+    { header: { format: 'growbot-imulog-1', walk: 1, gait: 'spin_left', end_why: 'a new code', gain: 9, anchor: { wall_ms: 1e12, perf_ms: 10, q: 1 }, cal: { L_OFF: 'two', Q: 1 }, zz: 1 },
       imu: [[0, 11, 1, 2, 3], [1, '12', 0, 0, 0, 0, 0, 0, 0, 0, 0], [2, 13, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]], pose: [], yy: 2 },
     { header: { format: 'growbot-imulog-1', gait: 'spin_left', anchor: { wall_ms: 1e12, perf_ms: -5 } } }, // no page time
     { header: { format: 'growbot-imulog-1', gait: 'spin_left' } }, // no anchor
@@ -244,8 +246,8 @@ test('the summary counts dropped rows, keys by place and values by field, by the
     dropped_rows: { unknown: 1, rung: 1 },
     dropped_listed: { snapshot: { persona: 1 }, snapshot_goals: { owner: 1 } },
     dropped_unlisted: { think: 2, walk_end: 1, walk_header: 1, walk: 1, walk_anchor: 1, walk_cal: 1 },
-    dropped_values: { think: { gd: 1 }, walk: { cal: 1, imu: 3 }, snapshot: { longing: 1, funLog: 1, wants: 1 } },
-    other: { walk_end: { why: 1, walk: 1 } },
+    dropped_values: { think: { gd: 1 }, walk: { cal: 1, imu: 3, gain: 1 }, snapshot: { longing: 1, funLog: 1, wants: 1 } },
+    other: { walk_end: { why: 1, walk: 1 }, walk: { end_why: 1 } },
   });
 });
 
@@ -406,7 +408,7 @@ test('each listed key is written at the line of the page it cites', () => {
     for (const [key, cite] of Object.entries(keys)) {
       const [file, line] = cite.split(':');
       const text = fs.readFileSync(path.join(repo, file), 'utf8').split('\n')[line - 1];
-      assert.match(text, new RegExp(`\\b${key}\\s*[:=]`), cite);
+      assert.match(text, new RegExp(`\\b${key}\\s*(:|=(?!=))`), cite); // an object key or an assignment, not a comparison
     }
   }
 });

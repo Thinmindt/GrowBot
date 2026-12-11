@@ -196,7 +196,7 @@ export const KEY_LIST = {
   snapshot_goals: {
     call: 'app/v3/soul.js:259', nextTry: 'app/v3/soul.js:259', owner: 'app/v3/soul.js:259', selfName: 'app/v3/soul.js:259',
     replyLanguage: 'app/v3/soul.js:260', inputLanguage: 'app/v3/soul.js:260', active: 'app/v3/next.html:11320',
-    lastLived: 'app/v3/next.html:13437', pendingReached: 'app/v3/next.html:13439',
+    lastLived: 'app/v3/next.html:13438', pendingReached: 'app/v3/next.html:13439',
   },
   snapshot_ladder: { ch: 'app/v3/next.html:13412' },
   snapshot_fun: { t: 'app/v3/soul.js:686' },
