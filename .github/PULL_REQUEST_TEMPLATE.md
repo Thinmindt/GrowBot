@@ -10,6 +10,7 @@
 
 - [ ] Ran it and it works
 - [ ] Existing behavior still works
+- [ ] If this touches `app/` or `policies/index.json`: ran `node --test bench/watch-filter.test.mjs` (the watch filter's tables are read from those files, and the fork has no CI)
 
 ## Size check
 
