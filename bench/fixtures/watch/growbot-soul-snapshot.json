@@ -26,6 +26,12 @@
  "identity": "I am Sprout. I like the rug.",
  "identityCore": "My person reads to me.",
  "creatureTag": "abc123",
+ "body": {
+  "id": "growbot-85mm-2leg"
+ },
+ "expression": {
+  "face": "dots"
+ },
  "goals": {
   "wants": [
    "learn my person's name and one thing they love",
@@ -50,6 +56,16 @@
   "selfName": "Sprout",
   "replyLanguage": "",
   "inputLanguage": "",
+  "active": {
+   "g": "walk to the door",
+   "t": 1796503600000,
+   "lt": 1796503640000,
+   "k": 3,
+   "src": "model",
+   "wi": 3
+  },
+  "lastLived": "twirl for my person",
+  "pendingReached": "twirl for my person",
   "ladder": {
    "for": "be carried somewhere new and see what is there",
    "rungs": [

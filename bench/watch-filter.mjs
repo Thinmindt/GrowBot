@@ -11,10 +11,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-// Every table below was enumerated from this commit of the fork: app/v3/next.html, app/v3/soul.js,
-// app/v3/prompts.js, app/getup-agent.js and policies/index.json. A code the page adds later comes
-// out as `other`, so a rise in `other` in the summary says the tables need a look.
+// Every table below, and the key list, was read from these five files at this commit of the fork. A code
+// the page adds later comes out as `other`, and a key it adds later is counted as unlisted, so a rise in
+// either says the tables need a look. A test fails when any of the five differs at HEAD; the tables and the
+// key list are then read again and FROM moves for all of them at once.
 export const FROM = 'ba2e836a';
+export const FROM_FILES = ['app/v3/next.html', 'app/v3/soul.js', 'app/v3/prompts.js', 'app/getup-agent.js', 'policies/index.json'];
 
 export const KEEP_DAYS = 14; // raw files older than this are deleted
 const SAME_LOAD_MS = 2000; // walk files whose page loads are this close came from one load
@@ -175,6 +177,31 @@ const CAL = [['L_OFF', 'l_off'], ['R_OFF', 'r_off'], ['L_SIGN', 'l_sign'], ['R_S
 const calValue = num(-180, 180);
 const HEADER_KEYS = ['format', 'walk', 'gait', 'end_why', 'gain', 'wheels', 'cal', 'anchor', 'dropped_imu', 'dropped_pose'];
 
+// The keys the page writes that the filter drops, by the place they sit, each with the line at FROM that
+// writes it. Read from the page's code, never from files seen, so no word reaches this list from a raw
+// file. A dropped key is named in the summary only when it is exactly one of these at its place; any other
+// is counted, never named. Journal rows have no list yet.
+export const KEY_LIST = {
+  walk_header: {
+    app: 'app/v3/next.html:12154', units: 'app/v3/next.html:12155', gravity_included: 'app/v3/next.html:12156',
+    axes: 'app/v3/next.html:12156', imu_fields: 'app/v3/next.html:12157', pose_fields: 'app/v3/next.html:12158',
+    body_id: 'app/v3/next.html:12159', post_walk: 'app/v3/next.html:12160',
+  },
+  snapshot: {
+    meta: 'app/v3/soul.js:884', persona: 'app/v3/soul.js:888', dream: 'app/v3/soul.js:889', harness: 'app/v3/soul.js:891',
+    identity: 'app/v3/soul.js:892', identityCore: 'app/v3/soul.js:897', creatureTag: 'app/v3/soul.js:901',
+    body: 'app/v3/soul.js:902', expression: 'app/v3/soul.js:903', scratch: 'app/v3/soul.js:904',
+    log: 'app/v3/soul.js:904', bornAt: 'app/v3/soul.js:904',
+  },
+  snapshot_goals: {
+    call: 'app/v3/soul.js:259', nextTry: 'app/v3/soul.js:259', owner: 'app/v3/soul.js:259', selfName: 'app/v3/soul.js:259',
+    replyLanguage: 'app/v3/soul.js:260', inputLanguage: 'app/v3/soul.js:260', active: 'app/v3/next.html:11320',
+    lastLived: 'app/v3/next.html:13437', pendingReached: 'app/v3/next.html:13439',
+  },
+  snapshot_ladder: { ch: 'app/v3/next.html:13412' },
+  snapshot_fun: { t: 'app/v3/soul.js:686' },
+};
+
 // Every string the filter can write, for the test that its output holds nothing else.
 export function vocabulary() {
   const words = [
@@ -182,9 +209,11 @@ export function vocabulary() {
     'gait', 'end_why', 'gain', 'wheels', 'cal', 'dropped_imu', 'dropped_pose', 'imu_fields', 'imu', 'pose_fields', 'pose',
     'snapshot', 'wi', 'steps', 'family', 'done', 'proof', 'sensor', 'claim', 'longing', 'fun',
     'summary', 'tables', 'sessions', 'files', 'journal', 'unknown', 'refused', 'act', 'still', 'rows', 'late_rows',
-    'dropped_rows', 'dropped_keys', 'dropped_values', 'custom_walk', 'lab',
+    'dropped_rows', 'dropped_listed', 'dropped_unlisted', 'dropped_values', 'custom_walk', 'lab',
+    'walk_anchor', 'walk_cal', 'snapshot_rung', 'goals', 'ladder', 'rungs', 'wants', 'funLog',
     ...IMU_FIELDS, ...POSE_FIELDS, ...CAL.map(([, to]) => to), ...STOCK_WALKS.values(), ...PACE_WALKS.values(),
   ];
+  for (const [place, keys] of Object.entries(KEY_LIST)) words.push(place, ...Object.keys(keys));
   for (const [type, spec] of Object.entries(ROWS)) {
     words.push(type, ...Object.keys(spec));
     for (const check of Object.values(spec)) words.push(...(check.words ?? []));
@@ -195,7 +224,18 @@ export function vocabulary() {
 
 // ---- Counting ----
 
-const bump = (o, k, n = 1) => { if (n) o[k] = (o[k] ?? 0) + n; };
+const bump = (o, k) => { o[k] = (o[k] ?? 0) + 1; };
+// A count under a row type or place, by field or key.
+const bumpIn = (o, place, k) => bump(o[place] ??= {}, k);
+
+// Count each key of obj that is not kept: a key on the place's list by its name, any other by place alone.
+function dropKeys(counts, place, obj, kept, listed = {}) {
+  for (const k of Object.keys(obj)) {
+    if (kept.includes(k)) continue;
+    if (Object.hasOwn(listed, k)) bumpIn(counts.dropped_listed, place, k);
+    else bump(counts.dropped_unlisted, place);
+  }
+}
 
 // Check each field the spec names. Keys it does not name are counted, never written.
 function keepFields(type, row, counts) {
@@ -204,13 +244,13 @@ function keepFields(type, row, counts) {
   for (const [key, check] of Object.entries(spec)) {
     if (!Object.hasOwn(row, key)) continue;
     const v = check(row[key], row);
-    if (v === undefined) bump(counts.dropped_values, type);
+    if (v === undefined) bumpIn(counts.dropped_values, type, key);
     else {
-      if (v === 'other') bump(counts.other, type);
+      if (v === 'other') bumpIn(counts.other, type, key);
       out[key] = v;
     }
   }
-  bump(counts.dropped_keys, type, Object.keys(row).filter((k) => k !== 't' && k !== 'e' && !Object.hasOwn(spec, k)).length);
+  dropKeys(counts, type, row, ['t', 'e', ...Object.keys(spec)]);
   return out;
 }
 
@@ -222,17 +262,18 @@ const finite = (v) => typeof v === 'number' && Number.isFinite(v);
 
 function walkRow(doc, counts) {
   const h = doc.header;
-  const word = (table, v) => {
+  const drop = (field) => bumpIn(counts.dropped_values, 'walk', field);
+  const word = (field, table, v) => {
     const w = table.get(v) ?? 'other';
-    if (w === 'other') bump(counts.other, 'walk');
+    if (w === 'other') bumpIn(counts.other, 'walk', field);
     return w;
   };
-  const samples = (list, checks) => {
+  const samples = (field, list, checks) => {
     const out = [];
-    if (!Array.isArray(list)) bump(counts.dropped_values, 'walk');
+    if (!Array.isArray(list)) drop(field);
     for (const s of Array.isArray(list) ? list : []) {
       const vals = Array.isArray(s) && s.length === checks.length + 2 ? s.slice(2).map((v, i) => checks[i](v)) : [undefined];
-      if (vals.includes(undefined) || pageMs(s[1]) === undefined) bump(counts.dropped_values, 'walk');
+      if (vals.includes(undefined) || pageMs(s[1]) === undefined) drop(field);
       else out.push([toS(s[1]), ...vals]);
     }
     return out;
@@ -242,25 +283,25 @@ function walkRow(doc, counts) {
     for (const [from, to] of CAL) {
       if (!Object.hasOwn(h.cal, from)) continue;
       const v = calValue(h.cal[from]);
-      if (v === undefined) bump(counts.dropped_values, 'walk');
+      if (v === undefined) drop('cal');
       else cal[to] = v;
     }
-    bump(counts.dropped_keys, 'walk', Object.keys(h.cal).filter((k) => !CAL.some(([from]) => from === k)).length);
-  } else bump(counts.dropped_values, 'walk'); // the page always writes one (calNow(), next.html:12127)
+    dropKeys(counts, 'walk_cal', h.cal, CAL.map(([from]) => from));
+  } else drop('cal'); // the page always writes one (calNow(), next.html:12127)
   // Keys the filter does not read, in the header and beside it.
-  bump(counts.dropped_keys, 'walk', Object.keys(h).filter((k) => !HEADER_KEYS.includes(k)).length);
-  bump(counts.dropped_keys, 'walk', Object.keys(doc).filter((k) => !['header', 'imu', 'pose'].includes(k)).length);
-  bump(counts.dropped_keys, 'walk', Object.keys(h.anchor).filter((k) => !['wall_ms', 'perf_ms'].includes(k)).length);
+  dropKeys(counts, 'walk_header', h, HEADER_KEYS, KEY_LIST.walk_header);
+  dropKeys(counts, 'walk', doc, ['header', 'imu', 'pose']);
+  dropKeys(counts, 'walk_anchor', h.anchor, ['wall_ms', 'perf_ms']);
   const row = {
-    type: 'walk', t_s: toS(h.anchor.perf_ms), walk: num(1, 1e6)(h.walk), gait: word(GAIT, h.gait),
-    end_why: word(END_WHY.words, h.end_why), gain: num(0, 5)(h.gain), wheels: flag(h.wheels), cal,
+    type: 'walk', t_s: toS(h.anchor.perf_ms), walk: num(1, 1e6)(h.walk), gait: word('gait', GAIT, h.gait),
+    end_why: word('end_why', END_WHY.words, h.end_why), gain: num(0, 5)(h.gain), wheels: flag(h.wheels), cal,
     dropped_imu: num(0, 1e9)(h.dropped_imu), dropped_pose: num(0, 1e9)(h.dropped_pose),
-    imu_fields: IMU_FIELDS, imu: samples(doc.imu, IMU_CHECKS), pose_fields: POSE_FIELDS, pose: samples(doc.pose, POSE_CHECKS),
+    imu_fields: IMU_FIELDS, imu: samples('imu', doc.imu, IMU_CHECKS), pose_fields: POSE_FIELDS, pose: samples('pose', doc.pose, POSE_CHECKS),
   };
   for (const k of ['walk', 'gain', 'wheels', 'dropped_imu', 'dropped_pose']) {
     if (row[k] !== undefined) continue;
     delete row[k];
-    if (h[k] !== undefined && h[k] !== null) bump(counts.dropped_values, 'walk'); // the page writes gain null when none was asked
+    if (h[k] !== undefined && h[k] !== null) drop(k); // the page writes gain null when none was asked
   }
   return row;
 }
@@ -268,40 +309,39 @@ function walkRow(doc, counts) {
 // Each value that is not the shape the page writes (soul.js:403, :658-679) is dropped and counted; each key
 // the filter does not keep is counted.
 function snapshotRow(doc, counts) {
-  const drop = () => bump(counts.dropped_values, 'snapshot');
-  const unkept = (obj, kept) => bump(counts.dropped_keys, 'snapshot', Object.keys(obj).filter((k) => !kept.includes(k)).length);
+  const drop = (field) => bumpIn(counts.dropped_values, 'snapshot', field);
   const row = { type: 'snapshot', steps: [], fun: [] };
-  unkept(doc, ['soul_format', 't', 'goals']);
+  dropKeys(counts, 'snapshot', doc, ['soul_format', 't', 'goals'], KEY_LIST.snapshot);
   const g = doc.goals;
-  if (!isObj(g)) { drop(); return row; }
-  unkept(g, ['wants', 'ladder', 'funLog', 'longing']);
+  if (!isObj(g)) { drop('goals'); return row; }
+  dropKeys(counts, 'snapshot_goals', g, ['wants', 'ladder', 'funLog', 'longing'], KEY_LIST.snapshot_goals);
   const ladder = g.ladder;
   if (isObj(ladder)) {
-    unkept(ladder, ['for', 'rungs']);
+    dropKeys(counts, 'snapshot_ladder', ladder, ['for', 'rungs'], KEY_LIST.snapshot_ladder);
     // As the page does it: each step's family from the keyword lists, and for a done step, a family means
     // a sensor passed (next.html:13421-13423). The page keeps at most 3.
-    if (!Array.isArray(ladder.rungs)) drop();
+    if (!Array.isArray(ladder.rungs)) drop('rungs');
     for (const r of Array.isArray(ladder.rungs) ? ladder.rungs : []) {
-      if (typeof r?.step !== 'string' || typeof r.done !== 'boolean') { drop(); continue; }
-      unkept(r, ['step', 'done']);
+      if (typeof r?.step !== 'string' || typeof r.done !== 'boolean') { drop('rungs'); continue; }
+      dropKeys(counts, 'snapshot_rung', r, ['step', 'done']);
       const fam = stepFamily(r.step);
       row.steps.push(r.done ? { family: fam, done: 1, proof: fam ? 'sensor' : 'claim' } : { family: fam, done: 0 });
     }
     // The plan's want by exact match (next.html:13426). The page keeps four wants, but an imported soul is
     // taken whole (soul.js:872).
     const wi = Array.isArray(g.wants) ? num(-1, 3)(g.wants.indexOf(ladder.for)) : undefined;
-    if (wi === undefined) drop();
+    if (wi === undefined) drop('wants');
     else row.wi = wi;
-  } else drop();
-  if (!Array.isArray(g.funLog)) drop();
+  } else drop('ladder');
+  if (!Array.isArray(g.funLog)) drop('funLog');
   for (const f of Array.isArray(g.funLog) ? g.funLog : []) {
     const v = num(0, 1)(f?.fun);
-    if (v === undefined) { drop(); continue; }
-    unkept(f, ['fun']);
+    if (v === undefined) { drop('funLog'); continue; }
+    dropKeys(counts, 'snapshot_fun', f, ['fun'], KEY_LIST.snapshot_fun);
     row.fun.push(v);
   }
   const longing = num(0, 1)(g.longing);
-  if (longing === undefined) drop();
+  if (longing === undefined) drop('longing');
   else row.longing = longing;
   return row;
 }
@@ -333,7 +373,7 @@ function classify(doc) {
 export function filterAll(docs, state = { loads: [], frozen: [] }, old = new Set()) {
   const counts = {
     files: { walk: 0, snapshot: 0, journal: 0, unknown: 0 }, refused: { act: 0, still: 0 },
-    rows: 0, late_rows: 0, dropped_rows: {}, dropped_keys: {}, dropped_values: {}, other: {},
+    rows: 0, late_rows: 0, dropped_rows: {}, dropped_listed: {}, dropped_unlisted: {}, dropped_values: {}, other: {},
   };
   const loads = [...state.loads];
   const frozen = new Set(state.frozen);
@@ -352,7 +392,7 @@ export function filterAll(docs, state = { loads: [], frozen: [] }, old = new Set
       const out = { type, ...keepFields(type, row, counts) };
       if (WALK_ROWS.includes(type) && Object.hasOwn(row, 'sha')) {
         out.walk = walkName(row);
-        if (out.walk === 'other') bump(counts.other, type);
+        if (out.walk === 'other') bumpIn(counts.other, type, 'walk');
       }
       if (type === 'recover_end' && !Object.hasOwn(row, 'adapter')) out.adapter = 'lab';
       timed.push([row.t, out, doc]);

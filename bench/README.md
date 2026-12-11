@@ -199,12 +199,28 @@ What each row holds:
 | `snapshot` | `wi` (which want the plan serves, by index, -1 if none), `steps` (`family` by the page's keyword lists, `done`, and for a done step `proof`: `sensor` or `claim`), `longing`, `fun` |
 | journal rows | `move_end`, `walk_start`, `walk_end`, `gait_abort`, `custom_walk_fallback`, `ladder_set`, `rung`, `rung_no`, `ladder_drop`, `goal_self`, `goal_swap`, `think` (`gd` only), `reflex_fire`, `recover_end`, `recover_auto_outcome`, each with the fields in `ROWS`. Every `dir` is folded to `fwd`, `back`, `left`, `right` or `""`; a walk's id is never written, only `walk` from its sha (a stock walk's name, else `custom_walk` or `other`) |
 
-The summary line counts files by kind, refused files, rows written, late rows, and rows, keys and
-values dropped or written as `other`, by row type (`walk` and `snapshot` for the files), with
-`unknown` for any type the tables do not name. The tables were read from commit `ba2e836a` of this
-fork (`tables` in the summary and on each session row), so a code the page adds later shows up as a
-rise in `other`. A failed run prints only `watch filter failed`, since an error message can quote a
-raw file. Raw files are deleted last, after the session files, the state and the summary line are
+The summary line counts files by kind, refused files, rows written and late rows. It counts rows
+dropped by row type, with `unknown` for any type the tables do not name, and values dropped
+(`dropped_values`) or written as `other` by row type (`walk` and `snapshot` for the files) and field.
+Dropped keys are counted by place: a journal row's type, or where the key sits in a walk file (`walk`
+beside the header, `walk_header`, `walk_anchor`, `walk_cal`) or a snapshot (`snapshot` at the top,
+`snapshot_goals`, `snapshot_ladder`, `snapshot_rung`, `snapshot_fun` for a `funLog` entry).
+`dropped_listed` names each dropped key that is exactly one on the script's key list for its place
+(`KEY_LIST`), with its count; `dropped_unlisted` counts every other dropped key by place, never by
+name. The list holds the keys the page writes and the script drops, read from the page's code, each
+citing the line that writes it: the walk header's eight and the snapshot's at each level. Journal rows
+have no list yet, so all their dropped keys are unlisted. A rise in a place's unlisted count says the
+page writes a key nobody has decided on.
+
+The tables and the key list were read from commit `ba2e836a` of this fork (`tables` in the summary
+and on each session row), from five files (`FROM_FILES`), so a code the page adds later shows up as a
+rise in `other`. A test compares those files' git hashes at HEAD with their hashes at that commit and
+fails when any differs; the tables and the key list are then read again and the commit moves for all
+of them at once. The fork has no CI, so the test catches a change only when someone runs it; the pull
+request template asks for it on any change to `app/` or `policies/index.json`. The phone runs the
+deployed page, not this fork, so on the live feed the unlisted counts by place are the only sign that
+the page writes something new. A failed run prints only `watch filter failed`, since an error message
+can quote a raw file. Raw files are deleted last, after the session files, the state and the summary line are
 written: a run that fails before then deletes none, and one that fails partway through deleting
 keeps what it wrote, and the files it had already deleted stay gone.
 
@@ -226,4 +242,5 @@ node --test bench/*.test.mjs
 The watch filter's tests use only the made-up files in `bench/fixtures/watch/`, in the page's own
 shapes. The planted-string test adds sentences, zero-width and Unicode tag characters and emoji to
 every field and key, except the ones that say what a file or row is (`format`, `soul_format`, `e`,
-`t`, `anchor`), and checks that none reaches the output.
+`t`, `anchor`), and checks that none reaches the output. It also adds near misses of every listed key
+(a case variant, a trailing space, a zero-width character inside), which are counted, never named.
