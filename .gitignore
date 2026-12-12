@@ -20,6 +20,8 @@ build/
 # Node / web
 node_modules/
 npm-debug.log*
+# The creature origin's third-party files (meSpeak, MediaPipe, fonts), fetched by the operator
+bench/third-party/
 .vercel/
 
 # MicroPython / hardware

@@ -1,0 +1,154 @@
+// Run: node --test bench/origin-store.test.mjs
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { createStore } from './origin-store.mjs';
+
+const SID = 'nx-test-creature-1';
+
+function open(t, options) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'origin-store-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return { dir, store: createStore(dir, options) };
+}
+
+// A snapshot in the page's shape (next.html:651).
+const snap = (log, more = {}) => ({ sid: SID, kind: 'next-test', mode: 'play', redacted: true, ua: 'test', n: log.length, soul: null, log, boot: { t: 1, hc: 'other' }, ...more });
+const row = (t, e = 'think', more = {}) => ({ t, e, ...more });
+
+// Every file under the store, path relative to it.
+function filesIn(dir) {
+  return fs.readdirSync(dir, { recursive: true }).filter((p) => fs.statSync(path.join(dir, p)).isFile());
+}
+const only = (dir, name) => filesIn(dir).find((p) => p.endsWith(name));
+const lines = (dir, name) => fs.readFileSync(path.join(dir, only(dir, name)), 'utf8').split('\n').filter(Boolean);
+
+test('a post the page did not redact, or with no key, is refused and nothing is written', async (t) => {
+  const { dir, store } = open(t);
+  const cases = [
+    [snap([row(1)], { redacted: false }), 422],
+    [snap([row(1)], { redacted: undefined }), 422],
+    [snap([row(1)], { sid: '' }), 400],
+    [snap([row(1)], { sid: undefined }), 400],
+    [{ op: 'watchid', sid: SID, w: 'a'.repeat(32) }, 400],
+  ];
+  for (const [body, status] of cases) assert.equal((await store.journalPost(body, 100)).status, status);
+  assert.deepEqual(filesIn(dir), ['salt']);
+});
+
+test('a live post replaces the latest snapshot and is not archived', async (t) => {
+  const { dir, store } = open(t);
+  assert.deepEqual((await store.journalPost(snap([row(1)]), 100)).json, { ok: true });
+  assert.deepEqual((await store.journalPost(snap([row(1), row(2)]), 100)).json, { ok: true });
+  const live = JSON.parse(fs.readFileSync(path.join(dir, only(dir, 'live.json')), 'utf8'));
+  assert.deepEqual(live.log, [row(1), row(2)]);
+  assert.equal(only(dir, 'archive.ndjson'), undefined);
+});
+
+test('a chunk is archived before it is acknowledged, and a chunk sent twice adds nothing', async (t) => {
+  const { dir, store } = open(t);
+  const chunk = snap([row(1), row(2)], { reason: 'chunk' });
+  const out = await store.journalPost(chunk, 100);
+  assert.deepEqual(out.json, { ok: true, archived: true });
+  assert.deepEqual(lines(dir, 'archive.ndjson').map((l) => JSON.parse(l)), [row(1), row(2)]); // on disk by the time it answers
+  await store.journalPost(chunk, 100);
+  await store.journalPost(snap([row(2), row(3)], { reason: 'dream' }), 100); // overlapping, as the page sends
+  assert.deepEqual(lines(dir, 'archive.ndjson').map((l) => JSON.parse(l).t), [1, 2, 3]);
+  const posts = lines(dir, 'posts.ndjson').map((l) => JSON.parse(l));
+  assert.deepEqual(posts.map((p) => [p.reason, p.sent, p.appended, p.redacted, p.boot.hc]), [
+    ['chunk', 2, 2, true, 'other'],
+    ['chunk', 2, 0, true, 'other'],
+    ['dream', 2, 1, true, 'other'],
+  ]);
+});
+
+test('two rows with the same time and name but different fields are both kept', async (t) => {
+  const { dir, store } = open(t);
+  await store.journalPost(snap([row(5, 'js_err', { m: 'a' }), row(5, 'js_err', { m: 'b' })], { reason: 'chunk' }), 100);
+  assert.equal(lines(dir, 'archive.ndjson').length, 2);
+});
+
+test('the archive is read back after a restart, so a resent chunk still adds nothing', async (t) => {
+  const { dir, store } = open(t);
+  await store.journalPost(snap([row(1)], { reason: 'chunk' }), 100);
+  const again = createStore(dir);
+  await again.journalPost(snap([row(1), row(2)], { reason: 'chunk' }), 100);
+  assert.deepEqual(lines(dir, 'archive.ndjson').map((l) => JSON.parse(l).t), [1, 2]);
+});
+
+test('a chunk that cannot be written is not acknowledged', async (t) => {
+  const { store } = open(t);
+  t.mock.method(fsp, 'open', async () => {
+    throw Object.assign(new Error('disk'), { code: 'EIO' });
+  });
+  await assert.rejects(store.journalPost(snap([row(1)], { reason: 'chunk' }), 100));
+});
+
+test('no file name or file content holds the creature key', async (t) => {
+  const { dir, store } = open(t);
+  await store.journalPost(snap([row(1)], { reason: 'chunk' }), 100);
+  await store.episodesPost(SID, JSON.stringify({ kind: 'turn', t: 1, sid: SID, prov: { redacted: true } }) + '\n');
+  for (const p of filesIn(dir)) {
+    assert.ok(!p.includes(SID), p);
+    assert.ok(!fs.readFileSync(path.join(dir, p)).includes(SID), p);
+  }
+  assert.equal(fs.statSync(path.join(dir, 'salt')).mode & 0o777, 0o600);
+  assert.equal(fs.statSync(dir).mode & 0o777, 0o700);
+});
+
+test('a forget answers ok, also for a key the store never saw, and leaves only the fence', async (t) => {
+  const { dir, store } = open(t);
+  await store.journalPost(snap([row(1)], { reason: 'chunk' }), 100);
+  assert.deepEqual(await store.journalForget(SID), { status: 200, json: { ok: true } });
+  assert.deepEqual(await store.journalForget('nx-never-seen'), { status: 200, json: { ok: true } });
+  assert.deepEqual(filesIn(dir).filter((p) => p !== 'salt').map((p) => path.basename(p)), ['fence.json', 'fence.json']);
+});
+
+test('after a forget an older row is dropped and a newer one kept', async (t) => {
+  const { dir, store } = open(t);
+  const future = Date.now() + 60000; // a row stamped later than the server's clock sets the fence
+  await store.journalPost(snap([row(future)], { reason: 'chunk' }), 100);
+  await store.journalForget(SID);
+  // An older tab sends the erased rows back: nothing of them is kept.
+  assert.deepEqual((await store.journalPost(snap([row(1), row(future)], { reason: 'chunk' }), 100)).json, { ok: true });
+  assert.deepEqual(filesIn(dir).filter((p) => p !== 'salt').map((p) => path.basename(p)), ['fence.json']);
+  await store.journalPost(snap([row(future), row(future + 1)], { reason: 'chunk' }), 100);
+  assert.deepEqual(lines(dir, 'archive.ndjson').map((l) => JSON.parse(l).t), [future + 1]);
+});
+
+test('a dream checkpoint with notes off still writes its snapshot after a forget', async (t) => {
+  const { dir, store } = open(t);
+  await store.journalForget(SID);
+  assert.deepEqual((await store.journalPost(snap([], { reason: 'dream' }), 100)).json, { ok: true, archived: true });
+  assert.ok(only(dir, 'live.json'));
+});
+
+test('episode lines are kept only when redacted and whole, and a forget fences them', async (t) => {
+  const { dir, store } = open(t);
+  const ep = (t, more = {}) => JSON.stringify({ kind: 'turn', t, prov: { redacted: true }, ...more });
+  const body = [ep(1), ep(2, { prov: { redacted: false } }), ep(3, { prov: undefined }), ep(4, { kind: undefined }), '{"kind":', ep(5)].join('\n') + '\n';
+  assert.deepEqual(await store.episodesPost('ep-key', body), { status: 200, json: { ok: true } });
+  assert.deepEqual(lines(dir, 'lines.ndjson').map((l) => JSON.parse(l).t), [1, 5]);
+  assert.equal((await store.episodesPost('', body)).status, 400);
+  assert.deepEqual(await store.episodesForget('ep-key'), { status: 200, json: { ok: true } });
+  await store.episodesPost('ep-key', ep(5) + '\n' + ep(Date.now() + 60000) + '\n');
+  assert.equal(lines(dir, 'lines.ndjson').length, 1);
+});
+
+test('a write past the store cap is refused with 507', async (t) => {
+  const { store } = open(t, { maxStore: 600 });
+  assert.equal((await store.journalPost(snap([row(1)], { reason: 'chunk' }), 100)).status, 200);
+  assert.equal((await store.journalPost(snap([row(2)], { reason: 'chunk' }), 500)).status, 507);
+  assert.equal((await store.episodesPost('ep', 'x'.repeat(500))).status, 507);
+});
+
+test('a forget waits for a post to the same creature that is still being written', async (t) => {
+  const { dir, store } = open(t);
+  const post = store.journalPost(snap([row(Date.now() + 60000)], { reason: 'chunk' }), 100);
+  const forget = store.journalForget(SID);
+  await Promise.all([post, forget]);
+  assert.deepEqual(filesIn(dir).filter((p) => p !== 'salt').map((p) => path.basename(p)), ['fence.json']);
+});
