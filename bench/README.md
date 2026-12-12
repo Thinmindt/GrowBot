@@ -331,10 +331,9 @@ fixed tag:
 | Mammouth | The page gets | What the page does |
 |---|---|---|
 | unknown slug, no key, a body that is not JSON | 500 `brain_setup` | "brain error"; the stream lane retries buffered once |
-| 401, 403 | 500 `brain_key` | the same |
 | 400, 404, 422 | 502 `brain_refused` | on a turn with a picture, retries once without it |
 | 429 | 429 `brain_busy` | eases off for 15 s |
-| anything else, or no answer | 500 `brain_down` | "brain error" |
+| anything else (401 and 403 included), or no answer | 500 `brain_down` | the same |
 
 Never 400, 401, 402 or 403: the page reads those as its own gates, the credit screen or a refusal at
 the door. The tests run every tag through the page's own error patterns.

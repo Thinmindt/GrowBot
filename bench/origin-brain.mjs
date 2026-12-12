@@ -20,10 +20,9 @@ import { Readable } from 'node:stream';
 //   429: the creature eases off for 15 s; the stream lane does not fall back.
 // Never 400 (the stream lane reads it as a gate), 401 (it blocks the fallback), 402 (the creature
 // sleeps and opens the credit screen) or 403 ("turned away at the brain door").
-export const TAGS = ['brain_setup', 'brain_key', 'brain_down', 'brain_refused', 'brain_busy'];
+export const TAGS = ['brain_setup', 'brain_down', 'brain_refused', 'brain_busy'];
 
 export function errorFor(upstreamStatus) {
-  if (upstreamStatus === 401 || upstreamStatus === 403) return { status: 500, tag: 'brain_key' };
   if (upstreamStatus === 400 || upstreamStatus === 404 || upstreamStatus === 422) return { status: 502, tag: 'brain_refused' };
   if (upstreamStatus === 429) return { status: 429, tag: 'brain_busy' };
   return { status: 500, tag: 'brain_down' };
@@ -74,13 +73,15 @@ export async function callBrain(res, raw, { stream, map, base, key, note }) {
   }
   note.up = up.status;
   if (!up.ok) {
-    await up.body?.cancel();
+    await up.body.cancel(); // frees the connection
     const { status, tag } = errorFor(up.status);
     return answer(res, status, tag);
   }
-  const headers = { 'Content-Type': up.headers.get('content-type') || 'application/json' };
-  if (stream) Object.assign(headers, { 'Cache-Control': 'no-cache, no-transform', 'X-Accel-Buffering': 'no' });
-  res.writeHead(200, headers);
-  res.flushHeaders();
+  res.writeHead(
+    200,
+    stream
+      ? { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', 'X-Accel-Buffering': 'no' }
+      : { 'Content-Type': 'application/json; charset=utf-8' },
+  );
   Readable.fromWeb(up.body).on('error', () => res.destroy()).pipe(res);
 }

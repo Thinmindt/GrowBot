@@ -74,6 +74,7 @@ test('no error the adapter gives matches a page pattern it is not meant to', () 
     }
   }
   assert.deepEqual([400, 404, 422].map((s) => errorFor(s).status), [502, 502, 502]); // a refused shape: the picture retry
+  assert.deepEqual(errorFor(429), { status: 429, tag: 'brain_busy' }); // eases off, and the stream lane does not retry
   assert.deepEqual([401, 403, 500, 503].map((s) => errorFor(s).status), [500, 500, 500, 500]);
   for (const tag of TAGS) assert.match(tag, /^[a-z_]{1,40}$/);
 });

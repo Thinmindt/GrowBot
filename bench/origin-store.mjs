@@ -101,7 +101,7 @@ export function createStore(dir, { maxStore = MAX_STORE } = {}) {
 
   async function journalPost(body, bytes) {
     if (body.op) return json(400, { ok: false, error: 'no_watch_here' }); // the watch link lives at growbot.dev
-    if (typeof body.sid !== 'string' || !body.sid) return json(400, { ok: false, error: 'no_sid' });
+    if (!body.sid) return json(400, { ok: false, error: 'no_sid' });
     if (body.redacted !== true) return json(422, { ok: false, error: 'not_redacted' });
     const h = folder('journal', body.sid);
     return inTurn(h, async () => {
@@ -157,7 +157,6 @@ export function createStore(dir, { maxStore = MAX_STORE } = {}) {
   // A forget: everything of that creature goes, and a fence stays so an older tab cannot write
   // erased rows back. Answered ok for a key the store never saw, since nothing of it is left.
   async function forget(lane, sid) {
-    if (!sid) return json(400, { ok: false, error: 'no_sid' });
     const h = folder(lane, sid);
     return inTurn(h, async () => {
       const rows = [...(await readOr(path.join(h, 'archive.ndjson'), '')).split('\n'), ...(await readOr(path.join(h, 'lines.ndjson'), '')).split('\n')]
@@ -166,7 +165,6 @@ export function createStore(dir, { maxStore = MAX_STORE } = {}) {
       rows.push(...JSON.parse(await readOr(path.join(h, 'live.json'), '{"log":[]}')).log);
       const newest = rows.reduce((max, r) => Math.max(max, +r?.t || 0), 0);
       await fsp.rm(h, { recursive: true, force: true });
-      seen.delete(h);
       await fsp.mkdir(h, { recursive: true });
       await writeWhole(path.join(h, 'fence.json'), JSON.stringify({ t: Math.max(Date.now(), newest) }));
       return json(200, { ok: true });

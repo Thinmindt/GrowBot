@@ -111,11 +111,13 @@ test('the page is served at / and /move with the script policy, and files from a
   assert.equal((await request(port, { path: '/v3/mespeak.js' })).text, 'voice');
   assert.equal((await request(port, { path: '/face.tflite' })).headers['content-type'], 'application/octet-stream');
   assert.equal((await request(port, { method: 'HEAD', path: '/v3/face.js' })).status, 200);
-  for (const p of ['/members', '/_vercel/insights/script.js', '/%2e%2e%2fsecret.txt', '/%2e%2e/%2e%2e/secret.txt']) {
+  for (const p of ['/members', '/_vercel/insights/script.js', '/v3', '/%2e%2e%2fsecret.txt', '/%2e%2e/%2e%2e/secret.txt']) {
     assert.equal((await request(port, { path: p })).status, 404, p);
   }
   assert.equal((await request(port, { path: '/%00' })).status, 404);
   assert.equal((await request(port, { path: '/%E0%A4%A' })).status, 400);
+  assert.equal((await request(port, { path: 'http://[' })).status, 400);
+  assert.equal((await request(port)).status, 200); // and the server is still there
   assert.equal((await request(port, write('POST', '/v3/face.js', 'x'))).status, 405);
   assert.equal((await request(port, { headers: { host: 'localhost:8791' } })).status, 403);
 });
@@ -201,7 +203,11 @@ test('a whisper that fails or is not there is 503 JSON, never 429', async (t) =>
     res.writeHead(429);
     res.end('slow down');
   });
-  for (const whisperUrl of [busy.url, 'http://127.0.0.1:9/inference', undefined]) {
+  const failing = await fakeWhisper(t, (res) => {
+    res.writeHead(500, { 'content-type': 'application/json' });
+    res.end('{"error":"model not loaded"}');
+  });
+  for (const whisperUrl of [busy.url, failing.url, 'http://127.0.0.1:9/inference', undefined]) {
     const { port } = await start(t, { whisperUrl });
     const res = await request(port, write('POST', '/api/llm?target=groq-audio', 'x', { 'content-type': 'multipart/form-data; boundary=b' }));
     assert.deepEqual([res.status, res.text], [503, '{"error":"ear_down"}'], String(whisperUrl));

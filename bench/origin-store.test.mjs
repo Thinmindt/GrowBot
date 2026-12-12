@@ -57,12 +57,28 @@ test('a chunk is archived before it is acknowledged, and a chunk sent twice adds
   await store.journalPost(chunk, 100);
   await store.journalPost(snap([row(2), row(3)], { reason: 'dream' }), 100); // overlapping, as the page sends
   assert.deepEqual(lines(dir, 'archive.ndjson').map((l) => JSON.parse(l).t), [1, 2, 3]);
+  assert.doesNotMatch(fs.readFileSync(path.join(dir, only(dir, 'archive.ndjson')), 'utf8'), /^\n|\n\n/); // a resend adds no blank line
   const posts = lines(dir, 'posts.ndjson').map((l) => JSON.parse(l));
   assert.deepEqual(posts.map((p) => [p.reason, p.sent, p.appended, p.redacted, p.boot.hc]), [
     ['chunk', 2, 2, true, 'other'],
     ['chunk', 2, 0, true, 'other'],
     ['dream', 2, 1, true, 'other'],
   ]);
+});
+
+test('a null row in the log is passed over', async (t) => {
+  const { dir, store } = open(t);
+  assert.equal((await store.journalPost(snap([row(1), null, row(2)], { reason: 'chunk' }), 100)).status, 200);
+  assert.equal(lines(dir, 'archive.ndjson').length, 2);
+});
+
+test('a store file that cannot be read fails the post rather than reading as empty', async (t) => {
+  const { store } = open(t);
+  await store.journalForget(SID);
+  t.mock.method(fsp, 'readFile', async () => {
+    throw Object.assign(new Error('locked'), { code: 'EACCES' });
+  });
+  await assert.rejects(store.journalPost(snap([row(1)], { reason: 'chunk' }), 100));
 });
 
 test('two rows with the same time and name but different fields are both kept', async (t) => {
@@ -96,7 +112,15 @@ test('no file name or file content holds the creature key', async (t) => {
     assert.ok(!fs.readFileSync(path.join(dir, p)).includes(SID), p);
   }
   assert.equal(fs.statSync(path.join(dir, 'salt')).mode & 0o777, 0o600);
+});
+
+test('the store folder and its salt are readable by their owner only', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'origin-store-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const dir = path.join(root, 'store');
+  createStore(dir);
   assert.equal(fs.statSync(dir).mode & 0o777, 0o700);
+  assert.equal(fs.statSync(path.join(dir, 'salt')).mode & 0o777, 0o600);
 });
 
 test('a forget answers ok, also for a key the store never saw, and leaves only the fence', async (t) => {
@@ -119,6 +143,15 @@ test('after a forget an older row is dropped and a newer one kept', async (t) =>
   assert.deepEqual(lines(dir, 'archive.ndjson').map((l) => JSON.parse(l).t), [future + 1]);
 });
 
+test('a forget also fences rows only the live snapshot held', async (t) => {
+  const { dir, store } = open(t);
+  const future = Date.now() + 60000;
+  await store.journalPost(snap([row(future)]), 100);
+  await store.journalForget(SID);
+  await store.journalPost(snap([row(future)], { reason: 'chunk' }), 100);
+  assert.equal(only(dir, 'archive.ndjson'), undefined);
+});
+
 test('a dream checkpoint with notes off still writes its snapshot after a forget', async (t) => {
   const { dir, store } = open(t);
   await store.journalForget(SID);
@@ -130,6 +163,8 @@ test('episode lines are kept only when redacted and whole, and a forget fences t
   const { dir, store } = open(t);
   const ep = (t, more = {}) => JSON.stringify({ kind: 'turn', t, prov: { redacted: true }, ...more });
   const body = [ep(1), ep(2, { prov: { redacted: false } }), ep(3, { prov: undefined }), ep(4, { kind: undefined }), '{"kind":', ep(5)].join('\n') + '\n';
+  assert.deepEqual(await store.episodesPost('ep-key', ep(1, { prov: { redacted: false } }) + '\n'), { status: 200, json: { ok: true } });
+  assert.deepEqual(filesIn(dir), ['salt']); // a batch with nothing to keep writes nothing
   assert.deepEqual(await store.episodesPost('ep-key', body), { status: 200, json: { ok: true } });
   assert.deepEqual(lines(dir, 'lines.ndjson').map((l) => JSON.parse(l).t), [1, 5]);
   assert.equal((await store.episodesPost('', body)).status, 400);

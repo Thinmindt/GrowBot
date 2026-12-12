@@ -77,7 +77,7 @@ export function originRefusal(url) {
     return 'ORIGIN_URL is not a URL';
   }
   if (u.protocol !== 'https:') return 'ORIGIN_URL must be https';
-  const name = u.hostname.toLowerCase();
+  const name = u.hostname; // URL lowercases it
   if (name === 'localhost' || name === '127.0.0.1' || name.endsWith('.local')) return `the page turns redaction off on ${name}`;
   return null;
 }
@@ -128,10 +128,9 @@ function readBody(req, cap) {
   });
 }
 
-// The path guard from local-server.mjs: decode, refuse NUL, stay inside the folder.
+// The path guard from local-server.mjs: decode, and stay inside the folder (a NUL fails the stat).
 async function findFile(pathname, dirs) {
   const reqPath = decodeURIComponent(pathname);
-  if (reqPath.includes('\0')) return null;
   for (const dir of dirs) {
     const resolved = path.resolve(dir, '.' + reqPath);
     if (!resolved.startsWith(dir + path.sep)) continue;
@@ -165,14 +164,12 @@ async function serveStatic(res, pathname, opts) {
 // Hearing: the page's form goes to whisper as it came, multipart boundary and all; nothing else
 // of the request goes with it. Any failure is 503, never 429 (which parks the ear for two minutes).
 async function hear(res, form, contentType, whisperUrl) {
-  const ctl = new AbortController();
-  res.on('close', () => ctl.abort());
   try {
-    const up = await fetch(whisperUrl, { method: 'POST', headers: { 'content-type': contentType }, body: form, signal: ctl.signal });
+    const up = await fetch(whisperUrl, { method: 'POST', headers: { 'content-type': contentType }, body: form });
     if (!up.ok) throw new Error('whisper ' + up.status);
     return sendJson(res, 200, await up.json());
   } catch {
-    if (!res.writableEnded) return sendJson(res, 503, { error: 'ear_down' });
+    return sendJson(res, 503, { error: 'ear_down' });
   }
 }
 
@@ -267,13 +264,9 @@ export function createOriginServer({ originUrl, appDir, thirdPartyDir, store, br
     if (refused) return sendText(res, refused.status, refused.text);
     if (url.pathname.startsWith('/api/')) {
       return api(req, res, url, opts, note).catch((err) => {
-        if (err instanceof TooBig) {
-          res.setHeader('Connection', 'close');
-          return sendJson(res, 413, { ok: false, error: 'too_big' });
-        }
+        if (err instanceof TooBig) return sendJson(res, 413, { ok: false, error: 'too_big' });
         console.error('api failed:', url.pathname, err.code || 'error');
-        if (!res.headersSent) sendJson(res, 500, { ok: false, error: 'failed' });
-        else res.destroy();
+        sendJson(res, 500, { ok: false, error: 'failed' });
       });
     }
     if (req.method !== 'GET' && req.method !== 'HEAD') return sendText(res, 405, 'Method not allowed');
