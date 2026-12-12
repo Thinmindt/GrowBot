@@ -233,6 +233,116 @@ day a session's file first appeared.
 node bench/watch-filter.mjs <raw folder> <output folder>
 ```
 
+## The creature origin
+
+[origin-server.mjs](origin-server.mjs) serves GrowBot's page, `app/` unchanged, from an origin the
+operator holds instead of growbot.dev, and answers the page's `/api` calls on this computer. Like the
+bench server it has no dependencies, listens on 127.0.0.1 only, and sits behind Tailscale Serve,
+on its own HTTPS port. Never Funnel.
+
+**The origin rule.** The page turns redaction off when its host name is `localhost`, `127.0.0.1` or
+ends in `.local` (`app/v3/next.html:690`). So the server will not start unless `ORIGIN_URL` is https
+and its host name is none of those. Never open the page on the computer at a localhost address,
+either: the server refuses that Host anyway. A tailnet name with a port keeps redaction on.
+
+**Run it.** The key stays in the environment, never in a file:
+
+```bash
+read -rs MAMMOUTH_KEY && export MAMMOUTH_KEY
+ORIGIN_URL=https://<machine>.<tailnet>.ts.net:8443 ORIGIN_PORT=8791 ORIGIN_STORE_DIR=~/growbot-origin-store \
+WHISPER_URL=http://127.0.0.1:8178/inference MAMMOUTH_BASE=https://api.mammouth.ai/v1 node bench/origin-server.mjs
+```
+
+Optional: `ORIGIN_APP_DIR` (default `app/`), `ORIGIN_THIRD_PARTY_DIR` (default `bench/third-party/`,
+git-ignored), `ORIGIN_BRAIN_MAP` (default [origin-brain-map.json](origin-brain-map.json)). Then, on the
+computer that runs Tailscale, next to the bench's mapping on 443:
+
+```bash
+tailscale serve --bg --https=8443 http://127.0.0.1:8791
+tailscale serve status
+```
+
+The page needs `/` and `/move` at the root, which is why it has a port of its own. Storage is per
+origin, so the address is the creature's home: changing the name or the port later means copying the
+creature again.
+
+**What it serves.** `/` and `/move` are `app/v3/next.html`. Any other path is looked up, query
+dropped, in `app/` and then in the third-party folder, laid out by site path (`v3/mespeak.js`,
+`v2/en-us.json`, `vendor/mediapipe/...`, `fonts/departure-mono.woff2`; see `app/README.md` for each
+file's source and licence). Everything else is a 404: start with the folder empty and the log lists
+what the page asks for. Every answer carries `Content-Security-Policy: script-src 'self'
+'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob:; worker-src 'self' blob:`, which keeps the page's
+own scripts and blocks the third-party tracker it loads (`app/v3/next.html:20`), and
+`Referrer-Policy: same-origin`. Fonts, styles, fetches, the relay socket, camera and microphone are
+not limited. No build id is sent, so the page never reloads itself for one.
+
+**The guard**, before any routing: the Host must be the one in `ORIGIN_URL`, port included; every
+request other than GET or HEAD must carry `ORIGIN_URL`'s origin as `Origin` (none, or `null`, is
+refused); and a GET that names an Origin must name that one.
+
+**What it answers under `/api`.**
+
+| Path | Answer |
+|---|---|
+| `GET /api/config` | `{ok, fast, active, dream, fallback, fe: 0, da: 0, updatedAt}`, every lane `google/gemini-3.8-flash`, `updatedAt` the server's start. Never `raw`, `bld`, `wall`, `fishwa` or `fellBack`. |
+| `POST /api/device` | a new random token and device id; nothing checks them later |
+| `GET /api/device` | `{ok: true, hasPass: true}`, and no money fields |
+| `/api/hit`, `/api/ev` | 204, nothing kept |
+| `/api/journal`, `/api/episodes` | the store, below |
+| `/api/llm?target=groq-audio` | the page's form, passed to `WHISPER_URL` with only its Content-Type; any failure is 503 `{"error":"ear_down"}` |
+| `/api/llm?target=openrouter`, `/api/llm-stream?target=openrouter` | the brain, below |
+| anything else | 501 `{"error":"not_here"}`: the backup ears, models, fish voice, gallery, redeem, transfer, feedback, dream pictures |
+
+Bodies are capped as they arrive: the journal at 81,920 bytes (the page's own figure), episodes 1 MiB,
+the brain 8 MiB, hearing 10 MiB; past the cap the answer is 413.
+
+**The store** ([origin-store.mjs](origin-store.mjs)) keeps everything under `ORIGIN_STORE_DIR` (mode
+700), which must be outside the repository and where no agent seat can mount it: the rows are
+redacted, but the creature's own replies are kept as written. Each creature key becomes a folder
+named by an HMAC of it under a random salt, so the key is never written.
+
+- A journal post whose `redacted` is not `true` is refused (422) and nothing is written. One with no
+  key is 400; a watch-link registration is a JSON 400, which ends the page's retries.
+- Every post replaces `live.json`. A `chunk` or `dream` post also appends its rows to
+  `archive.ndjson`, each exact row once, and a line to `posts.ndjson` (time, reason, rows sent and
+  appended, `redacted`, the boot header). Only then does it answer `archived: true`, which is what
+  lets the page drop those rows.
+- Episode lines are kept when they parse, have `t` and `kind`, and their `prov.redacted` is `true`.
+  A refused episodes post is silent on the phone, so check the store and the log.
+- `DELETE /api/journal?sid=` and `DELETE /api/episodes?sid=` remove that creature's files and leave
+  `fence.json`, the later of the server's time and its newest row; rows and lines at or before it are
+  dropped from then on, so an older tab cannot write them back. A forget answers `{ok: true}`, also for
+  a key the store never saw. A dream checkpoint after a forget writes a new `live.json` (the pane's
+  "a short checkpoint when he dreams").
+- One write at a time per creature, and the whole folder is capped at 500 MiB (507).
+- A backup of this folder is a copy no forget reaches.
+
+**The brain** ([origin-brain.mjs](origin-brain.mjs)) sends the page's OpenRouter-style calls to
+Mammouth's chat completions. The map names, for each slug the page sends, the Mammouth `model`, how
+to pass the page's reasoning effort (`effort`: `reasoning_effort`, `reasoning` as `{effort}`, or
+`drop`) and whether to keep `response_format` (`responseFormat`: `pass` or `drop`). The model name in
+the shipped map is unconfirmed until Mammouth's model list has been read; to use another model, a GPT
+model on Mammouth for example, point `ORIGIN_BRAIN_MAP` at a copy outside the repository. OpenRouter's
+`provider` field always goes. The request to Mammouth carries only the translated body and the key,
+so none of the page's headers leave the computer, and the call is dropped when the phone gives up.
+Replies and streams pass through as they come. An error never carries Mammouth's wording, only a
+fixed tag:
+
+| Mammouth | The page gets | What the page does |
+|---|---|---|
+| unknown slug, no key, a body that is not JSON | 500 `brain_setup` | "brain error"; the stream lane retries buffered once |
+| 401, 403 | 500 `brain_key` | the same |
+| 400, 404, 422 | 502 `brain_refused` | on a turn with a picture, retries once without it |
+| 429 | 429 `brain_busy` | eases off for 15 s |
+| anything else, or no answer | 500 `brain_down` | "brain error" |
+
+Never 400, 401, 402 or 403: the page reads those as its own gates, the credit screen or a refusal at
+the door. The tests run every tag through the page's own error patterns.
+
+**What it logs.** One JSON line per request: method, path (never the query, which carries the pairing
+code and the journal key), the `target` on `/api/llm`, status, Host, Origin, milliseconds, and for the
+brain Mammouth's status as `up`. No headers and no bodies.
+
 ## Tests
 
 ```bash
@@ -244,3 +354,6 @@ shapes. The planted-string test adds sentences, zero-width and Unicode tag chara
 every field and key, except the ones that say what a file or row is (`format`, `soul_format`, `e`,
 `t`, `anchor`), and checks that none reaches the output. It also adds near misses of every listed key
 (a case variant, a trailing space, a zero-width character inside), which are counted, never named.
+
+The creature origin's tests stand in for Mammouth and whisper with servers on 127.0.0.1 and write
+only to temporary folders, so they need no network and no key.
