@@ -7,10 +7,12 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
-  filterAll, runFilter, vocabulary, foldDir, FROM, GAIT, STOCK_WALKS, PACE_WALKS, END_WHY, FALLBACK_WHY, GETUP_WHY, STEP_KEYWORDS, KEEP_DAYS,
+  filterAll, runFilter, vocabulary, foldDir, FROM, FROM_FILES, KEY_LIST, GAIT, STOCK_WALKS, PACE_WALKS, END_WHY, FALLBACK_WHY, GETUP_WHY,
+  STEP_KEYWORDS, KEEP_DAYS,
 } from './watch-filter.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+const repo = path.join(here, '..');
 const FIXTURES = path.join(here, 'fixtures', 'watch');
 const fixtures = () => fs.readdirSync(FIXTURES).sort().map((n) => JSON.parse(fs.readFileSync(path.join(FIXTURES, n), 'utf8')));
 
@@ -69,16 +71,28 @@ test('positive control: the known-good fixtures give exactly the expected rows',
   assert.deepEqual(summary.refused, { act: 1, still: 1 });
   assert.equal(summary.rows, 35);
   assert.deepEqual(summary.dropped_rows, { unknown: 2 }); // the say and user rows
-  // Eight header keys the filter does not read in each walk file (app, units, axes, post_walk, ...); ten
-  // keys beside goals, six in it, one in the ladder and each fun's time in the snapshot; and the journal
-  // fields that are not kept.
-  assert.deepEqual(summary.dropped_keys, {
-    walk: 40, snapshot: 19, think: 6, walk_start: 16, walk_end: 29, move_end: 18, gait_abort: 3, custom_walk_fallback: 1,
+  // The listed keys, named: the eight header keys in each walk file, and every listed key at each level of
+  // the snapshot.
+  assert.deepEqual(summary.dropped_listed, {
+    walk_header: { app: 5, units: 5, gravity_included: 5, axes: 5, imu_fields: 5, pose_fields: 5, body_id: 5, post_walk: 5 },
+    snapshot: {
+      meta: 1, persona: 1, dream: 1, harness: 1, identity: 1, identityCore: 1, creatureTag: 1, body: 1, expression: 1, scratch: 1, log: 1, bornAt: 1,
+    },
+    snapshot_goals: {
+      call: 1, nextTry: 1, owner: 1, selfName: 1, replyLanguage: 1, inputLanguage: 1, active: 1, lastLived: 1, pendingReached: 1,
+    },
+    snapshot_ladder: { ch: 1 },
+    snapshot_fun: { t: 2 },
+  });
+  // The rest, counted by place: one header key the page does not write (trim_rev), and the journal fields
+  // that are not kept.
+  assert.deepEqual(summary.dropped_unlisted, {
+    walk_header: 1, think: 6, walk_start: 16, walk_end: 29, move_end: 18, gait_abort: 3, custom_walk_fallback: 1,
     recover_end: 6, recover_auto_outcome: 5, goal_self: 4, goal_swap: 2,
   });
   assert.equal(summary.late_rows, 0);
-  assert.deepEqual(summary.dropped_values, { walk: 1, move_end: 1 }); // the out-of-range sample; r on a walk
-  assert.deepEqual(summary.other, { walk: 1, recover_end: 2 }); // the diy gait; the lab why and the exception
+  assert.deepEqual(summary.dropped_values, { walk: { imu: 1 }, move_end: { r: 1 } }); // the out-of-range sample; r on a walk
+  assert.deepEqual(summary.other, { walk: { gait: 1 }, recover_end: { why: 2 } }); // the diy gait; the lab why and the exception
 });
 
 // ---- Planted strings ----
@@ -119,7 +133,21 @@ function plantedDocs() {
   const docs = fixtures().map((d) => plant(d));
   const sentence = PLANTS[0];
   const swap = (d) => JSON.parse(JSON.stringify(d), (k, v) => (['gait', 'end_why', 'why', 'dir', 'kind', 'post', 'reason', 'r', 'ev', 'gd'].includes(k) && typeof v === 'string' ? sentence : v));
-  return [...docs, ...fixtures().map(swap), { [`unknown${sentence}`]: sentence }, sentence];
+  return [...docs, ...fixtures().map(swap), ...nearMissDocs(), { [`unknown${sentence}`]: sentence }, sentence];
+}
+// A walk file and a snapshot holding, at each listed place, a case variant, a trailing space and a
+// zero-width character inside of every key on its list, and none of the keys themselves; and two listed
+// keys at a place whose list does not hold them (app beside the header, owner beside goals).
+const nearMisses = (place) => Object.fromEntries(Object.keys(KEY_LIST[place])
+  .flatMap((k) => [`${k[0].toUpperCase()}${k.slice(1)}`, `${k} `, `${k[0]}\u200b${k.slice(1)}`]).map((k) => [k, 1]));
+function nearMissDocs() {
+  return [
+    { header: { format: 'growbot-imulog-1', walk: 1, gait: 'spin_left', end_why: 'done', anchor: { wall_ms: 1e12, perf_ms: 10 }, cal: {}, ...nearMisses('walk_header') }, imu: [], pose: [], app: 1 },
+    {
+      soul_format: 3, t: 1e12 + 1, ...nearMisses('snapshot'), owner: 1,
+      goals: { wants: [], longing: 0.5, ...nearMisses('snapshot_goals'), ladder: { for: '', rungs: [], ...nearMisses('snapshot_ladder') }, funLog: [{ fun: 0.5, ...nearMisses('snapshot_fun') }] },
+    },
+  ];
 }
 function writeRaw(docs) {
   const raw = fs.mkdtempSync(path.join(os.tmpdir(), 'watch-raw-'));
@@ -144,6 +172,12 @@ test('planted strings give zero hits in the output, the summary line and what th
   }
 });
 
+test('near misses of the listed keys, and listed keys at another place, are counted by place, never named', () => {
+  const { summary } = filterAll(nearMissDocs());
+  const nearMissCounts = Object.fromEntries(Object.entries(KEY_LIST).map(([place, keys]) => [place, 3 * Object.keys(keys).length]));
+  assert.deepEqual(summary.dropped_unlisted, { ...nearMissCounts, snapshot: nearMissCounts.snapshot + 1, walk: 1 });
+});
+
 // ---- Own words only ----
 
 function strings(v, out = []) {
@@ -155,7 +189,7 @@ function strings(v, out = []) {
 
 test('every string in the output and the summary is in the filter\'s table, and the output is ASCII', () => {
   const words = vocabulary();
-  for (const docs of [fixtures(), plantedDocs()]) {
+  for (const docs of [fixtures(), plantedDocs(), summaryDocs(), oddDocs()]) {
     const { sessions, unanchored, summary } = filterAll(docs);
     const all = [...sessions.values(), unanchored, summary];
     for (const s of strings(all)) assert.ok(words.has(s), `not in the table: ${JSON.stringify(s)}`);
@@ -176,8 +210,8 @@ test('every dir comes out as one of the five fold words or not at all', () => {
 
 // ---- The summary line ----
 
-test('the summary counts dropped rows, keys and values by the table\'s kinds, else unknown, and refused files', () => {
-  const { summary } = filterAll([
+function summaryDocs() {
+  return [
     [
       { t: 1, e: 'think', gd: 'new', moved: 'walk:x', snd: 'la' }, // two keys dropped
       { t: 2, e: 'think', gd: 'Thinking hard' }, // a value that fails
@@ -186,12 +220,13 @@ test('the summary counts dropped rows, keys and values by the table\'s kinds, el
       { t: 3.5, e: 'ladder_drop', why: 'rotated' }, // nothing dropped, so no count of its own
       { t: 4, e: 'walk_end', why: 'a new code', sha: 'ffffffffffffffff' }, // a why and a walk the tables have no word for
     ],
-    // Three values that fail (longing, a fun, a want past the fourth), a key in goals and one beside it.
+    // Three values that fail (longing, a fun, a want past the fourth), a listed key in goals and one beside it.
     { soul_format: 3, t: 5, persona: 'p', goals: { longing: 'high', funLog: [{ fun: 2 }], owner: 'the person', wants: ['a', 'b', 'c', 'd', 'e', 'f'], ladder: { for: 'f', rungs: [] } } },
     { t: 5, hello: 1 }, // a time is not enough to be a snapshot
     { header: { format: 'growbot-imulog-1', gait: 'spin_left', anchor: { wall_ms: '1e12', perf_ms: 10 } } }, // no wall time
-    // Keys dropped in the header, beside it and in cal; samples short, timed by a string, long.
-    { header: { format: 'growbot-imulog-1', walk: 1, gait: 'spin_left', end_why: 'done', anchor: { wall_ms: 1e12, perf_ms: 10, q: 1 }, cal: { L_OFF: 'two', Q: 1 }, zz: 1 },
+    // Keys dropped in the header, beside it and in cal; samples short, timed by a string, long; a gain out of
+    // range and an end_why the tables have no word for.
+    { header: { format: 'growbot-imulog-1', walk: 1, gait: 'spin_left', end_why: 'a new code', gain: 9, anchor: { wall_ms: 1e12, perf_ms: 10, q: 1 }, cal: { L_OFF: 'two', Q: 1 }, zz: 1 },
       imu: [[0, 11, 1, 2, 3], [1, '12', 0, 0, 0, 0, 0, 0, 0, 0, 0], [2, 13, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]], pose: [], yy: 2 },
     { header: { format: 'growbot-imulog-1', gait: 'spin_left', anchor: { wall_ms: 1e12, perf_ms: -5 } } }, // no page time
     { header: { format: 'growbot-imulog-1', gait: 'spin_left' } }, // no anchor
@@ -200,18 +235,25 @@ test('the summary counts dropped rows, keys and values by the table\'s kinds, el
     { header: { format: 'growbot-imulog-1', gait: 'still' } },
     { hello: 1 },
     undefined, // a file that did not parse
-  ]);
+  ];
+}
+
+test('the summary counts dropped rows, keys by place and values by field, by the table\'s kinds, else unknown, and refused files', () => {
+  const { summary } = filterAll(summaryDocs());
   assert.deepEqual(summary, {
     type: 'summary', tables: FROM, sessions: 1,
     files: { walk: 1, snapshot: 1, journal: 1, unknown: 7 }, refused: { act: 1, still: 1 }, rows: 7, late_rows: 0,
-    dropped_rows: { unknown: 1, rung: 1 }, dropped_keys: { think: 2, walk_end: 1, snapshot: 2, walk: 4 },
-    dropped_values: { think: 1, walk: 4, snapshot: 3 }, other: { walk_end: 2 },
+    dropped_rows: { unknown: 1, rung: 1 },
+    dropped_listed: { snapshot: { persona: 1 }, snapshot_goals: { owner: 1 } },
+    dropped_unlisted: { think: 2, walk_end: 1, walk_header: 1, walk: 1, walk_anchor: 1, walk_cal: 1 },
+    dropped_values: { think: { gd: 1 }, walk: { cal: 1, imu: 3, gain: 1 }, snapshot: { longing: 1, funLog: 1, wants: 1 } },
+    other: { walk_end: { why: 1, walk: 1 }, walk: { end_why: 1 } },
   });
 });
 
-test('a kept file of an odd shape is dropped and counted, never thrown', () => {
+function oddDocs() {
   const L = 1e12;
-  const { sessions, unanchored, summary } = filterAll([
+  return [
     { header: { format: 'growbot-imulog-1', gait: 'spin_left', end_why: 'done', anchor: { wall_ms: L + 10, perf_ms: 10 }, cal: 7 }, imu: 5, pose: 'x' }, // no walk number
     { soul_format: 3, t: L + 1 }, // no goals
     // Three rungs that are not a step (no object, no string, no true or false), one kept with a key
@@ -220,7 +262,11 @@ test('a kept file of an odd shape is dropped and counted, never thrown', () => {
     { soul_format: 3, t: L + 3, goals: { ladder: 7, funLog: [null] } }, // no ladder, a fun that is not one, no longing
     { soul_format: 3, t: L + 4, goals: { ladder: { for: 'a', rungs: 7 }, wants: 'a', funLog: 7, longing: 0.5 } }, // no rungs, wants or funLog
     [null, { t: Infinity, e: 'think', gd: 'new' }, { t: L + 4, e: 'recover_end', why: 5 }, { t: L + 5, e: 'walk_end', sha: { toString: 0 }, dir: { toString: 0 } }],
-  ]);
+  ];
+}
+
+test('a kept file of an odd shape is dropped and counted, never thrown', () => {
+  const { sessions, unanchored, summary } = filterAll(oddDocs());
   assert.deepEqual(sessions.get(1), [
     { type: 'session', t_s: 0, session: 1, tables: FROM, walk_files: 1, walk_first: 0, walk_last: 0, walk_gaps: 0 },
     { type: 'snapshot', t_s: 0.001, steps: [], fun: [] },
@@ -235,8 +281,10 @@ test('a kept file of an odd shape is dropped and counted, never thrown', () => {
   assert.deepEqual(summary.dropped_rows, { unknown: 1, think: 1 });
   // cal, imu and pose that are not an object or a list; the goals, three rungs and a rungs, two funLogs and
   // a fun, a ladder, a wants and two longings.
-  assert.deepEqual(summary.dropped_values, { walk: 3, snapshot: 12 });
-  assert.equal(summary.dropped_keys.snapshot, 1);
+  assert.deepEqual(summary.dropped_values, {
+    walk: { cal: 1, imu: 1, pose: 1 }, snapshot: { goals: 1, rungs: 4, funLog: 3, ladder: 1, wants: 1, longing: 2 },
+  });
+  assert.equal(summary.dropped_unlisted.snapshot_rung, 1);
 });
 
 test('a session is kept as it is from the run its first raw file passes its days, on the box\'s clock alone', (t) => {
@@ -352,7 +400,26 @@ test('the tables hold only [a-z0-9_] names and 16-hex shas, and the why tables n
   }
   for (const n of names) assert.match(n, /^[a-z0-9_]+$/);
   for (const sha of [...STOCK_WALKS.keys(), ...PACE_WALKS.keys()]) assert.match(sha, /^[0-9a-f]{16}$/);
-  for (const w of vocabulary()) assert.match(w, /^[a-z0-9_]*$/);
+  for (const w of vocabulary()) assert.match(w, /^[A-Za-z0-9_]*$/); // the page's own key names are camelCase
+});
+
+test('each listed key is written at the line of the page it cites', () => {
+  for (const keys of Object.values(KEY_LIST)) {
+    for (const [key, cite] of Object.entries(keys)) {
+      const [file, line] = cite.split(':');
+      const text = fs.readFileSync(path.join(repo, file), 'utf8').split('\n')[line - 1];
+      assert.match(text, new RegExp(`\\b${key}\\s*(:|=(?!=))`), cite); // an object key or an assignment, not a comparison
+    }
+  }
+});
+
+test('the five files the tables and the key list were read from are the same at HEAD as at FROM', () => {
+  const hashes = (rev) => {
+    const git = spawnSync('git', ['rev-parse', ...FROM_FILES.map((f) => `${rev}:${f}`)], { cwd: repo, encoding: 'utf8' });
+    assert.equal(git.status, 0, git.stderr);
+    return Object.fromEntries(FROM_FILES.map((f, i) => [f, git.stdout.split('\n')[i]]));
+  };
+  assert.deepEqual(hashes('HEAD'), hashes(FROM));
 });
 
 test('a row whose name is outside the table\'s form comes out as other', () => {

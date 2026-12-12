@@ -2,6 +2,7 @@
  "header": {
   "format": "growbot-imulog-1",
   "app": "v3/next.html",
+  "trim_rev": 2,
   "walk": 2,
   "end_why": "tipped",
   "units": {
