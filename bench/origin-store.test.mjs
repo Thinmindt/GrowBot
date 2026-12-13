@@ -104,6 +104,21 @@ function failOpen(t, ending) {
   });
 }
 
+test('the archive is read once per creature, not for a post with no rows, and afresh after a forget', async (t) => {
+  const { store } = open(t);
+  const real = fsp.readFile;
+  const reads = t.mock.method(fsp, 'readFile', (...a) => real(...a));
+  const archiveReads = () => reads.mock.calls.filter((c) => String(c.arguments[0]).endsWith('archive.ndjson')).length;
+  for (const n of [1, 2, 3]) await store.journalPost(snap([row(n)], { reason: 'chunk' }), 100);
+  assert.equal(archiveReads(), 1);
+  await store.journalForget(SID);
+  const after = archiveReads();
+  await store.journalPost(snap([], { reason: 'dream' }), 100);
+  assert.equal(archiveReads(), after);
+  await store.journalPost(snap([row(Date.now() + 60000)], { reason: 'chunk' }), 100);
+  assert.equal(archiveReads(), after + 1); // nothing of the forgotten archive is kept in memory
+});
+
 test('a chunk whose archive write fails is not acknowledged', async (t) => {
   const { store } = open(t);
   failOpen(t, 'archive.ndjson');
@@ -159,7 +174,8 @@ test('the store folder and its salt are readable by their owner only, also in a 
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'origin-store-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const made = path.join(root, 'made');
-  fs.mkdirSync(made, { mode: 0o755 });
+  fs.mkdirSync(made);
+  fs.chmodSync(made, 0o755); // whatever the umask
   for (const dir of [path.join(root, 'store'), made]) {
     createStore(dir);
     assert.equal(fs.statSync(dir).mode & 0o777, 0o700, dir);
@@ -185,6 +201,16 @@ test('after a forget an older row is dropped and a newer one kept', async (t) =>
   assert.deepEqual(filesIn(dir).filter((p) => p !== 'salt').map((p) => path.basename(p)), ['fence.json']);
   await store.journalPost(snap([row(future), row(future + 1)], { reason: 'chunk' }), 100);
   assert.deepEqual(lines(dir, 'archive.ndjson').map((l) => JSON.parse(l).t), [future + 1]);
+});
+
+test('a second forget never moves the fence back', async (t) => {
+  const { dir, store } = open(t);
+  const future = Date.now() + 60000; // a phone clock ahead of the server's
+  await store.journalPost(snap([row(future)], { reason: 'chunk' }), 100);
+  await store.journalForget(SID);
+  await store.journalForget(SID); // the page's "try erasing again"
+  await store.journalPost(snap([row(future - 1000)], { reason: 'chunk' }), 100);
+  assert.equal(only(dir, 'archive.ndjson'), undefined);
 });
 
 test('a forget also fences rows only the live snapshot held', async (t) => {

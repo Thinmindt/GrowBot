@@ -22,6 +22,7 @@ import crypto from 'node:crypto';
 export const MAX_STORE = 500 * 1024 * 1024; // the whole store folder
 
 const json = (status, body) => ({ status, json: body });
+const sha = (line) => crypto.createHash('sha256').update(line).digest('hex');
 
 // Written under another name, flushed to disk, then renamed: a reader never sees half a file.
 async function writeWhole(file, text) {
@@ -95,6 +96,13 @@ export function createStore(dir, { maxStore = MAX_STORE } = {}) {
     return run;
   }
 
+  // The hashes of each archive's lines, read from the file once per creature; a forget drops them.
+  const seen = new Map();
+  async function archiveHashes(h) {
+    if (!seen.has(h)) seen.set(h, new Set((await readOr(path.join(h, 'archive.ndjson'), '')).split('\n').map(sha)));
+    return seen.get(h);
+  }
+
   async function fence(h) {
     return JSON.parse(await readOr(path.join(h, 'fence.json'), '{"t":0}')).t;
   }
@@ -121,9 +129,10 @@ export function createStore(dir, { maxStore = MAX_STORE } = {}) {
       if (body.reason !== 'chunk' && body.reason !== 'dream') return json(200, { ok: true });
 
       // An archived row never changes, so a row the archive holds is the exact same line.
-      const held = new Set((await readOr(path.join(h, 'archive.ndjson'), '')).split('\n'));
-      const fresh = rows.map((row) => JSON.stringify(row)).filter((line) => !held.has(line));
+      const hashes = rows.length ? await archiveHashes(h) : new Set();
+      const fresh = rows.map((row) => JSON.stringify(row)).filter((line) => !hashes.has(sha(line)));
       if (fresh.length) await appendSynced(path.join(h, 'archive.ndjson'), fresh.join('\n') + '\n');
+      fresh.forEach((line) => hashes.add(sha(line)));
       // A checkpoint with no rows (notes off after a forget) leaves only its snapshot.
       if (sent.length) {
         const post = { t: Date.now(), reason: body.reason, sent: sent.length, appended: fresh.length, redacted: head.redacted, boot: head.boot };
@@ -167,7 +176,9 @@ export function createStore(dir, { maxStore = MAX_STORE } = {}) {
       ];
       const newest = rows.reduce((max, r) => Math.max(max, r.t), 0);
       await fsp.mkdir(h, { recursive: true });
-      await writeWhole(path.join(h, 'fence.json'), JSON.stringify({ t: Math.max(Date.now(), newest) }));
+      // A fence only moves forward: a second forget finds no rows, and may come before a fence set by a fast phone clock.
+      await writeWhole(path.join(h, 'fence.json'), JSON.stringify({ t: Math.max(Date.now(), newest, await fence(h)) }));
+      seen.delete(h);
       for (const name of await fsp.readdir(h)) if (name !== 'fence.json') await fsp.rm(path.join(h, name));
       return json(200, { ok: true });
     });

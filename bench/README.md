@@ -346,7 +346,8 @@ the door. The tests run every tag through the page's own error patterns.
 **What it logs.** One JSON line per request: method, path (never the query, which carries the pairing
 code and the journal key), the `target` on `/api/llm`, status, Host, Origin, milliseconds, for the
 brain Mammouth's status as `up`, and `cut: true` when the answer was cut off (the phone gave up, a
-stream broke). No headers and no bodies.
+stream broke); a request cut off before its answer began has status `null`. No other header values
+and no bodies.
 
 ## Tests
 

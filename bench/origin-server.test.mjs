@@ -24,10 +24,11 @@ test('it will not start on a name the page runs unredacted on, or without https'
 
 test('the names it refuses are the ones the page runs unredacted on, read from the page', () => {
   const page = fs.readFileSync(fileURLToPath(new URL('../app/v3/next.html', import.meta.url)), 'utf8');
-  const rule = page.match(/function isStaging\(\)\{[^}]*\}/)[0];
-  const names = [...rule.matchAll(/h==="([^"]+)"/g)].map((m) => m[1]);
-  const endings = [...rule.matchAll(/h\.slice\(-\d+\)==="([^"]+)"/g)].map((m) => m[1]);
-  // A new kind of clause in the page's rule fails here, so the refusal is looked at again.
+  const clauses = page.match(/function isStaging\(\)\{[^}]*return ([^;]*);/)[1].split('||');
+  const names = clauses.map((c) => c.match(/^h==="([^"]+)"$/)?.[1]).filter(Boolean);
+  const endings = clauses.map((c) => c.match(/^h\.slice\(-\d+\)==="([^"]+)"$/)?.[1]).filter(Boolean);
+  // A clause of any other form fails here, so the refusal is looked at again.
+  assert.equal(names.length + endings.length, clauses.length, clauses.join(' || '));
   assert.deepEqual([names, endings], [['phone-body-staging.vercel.app', 'localhost', '127.0.0.1'], ['.local']]);
   // The vercel name is a deploy this computer cannot hold.
   for (const name of names.slice(1)) assert.ok(originRefusal(`https://${name}:8443`), name);
@@ -169,7 +170,17 @@ test('the journal: a text/plain post is stored, a watch registration gets a JSON
   const ep = await request(port, write('POST', '/api/episodes?sid=e1', '{"kind":"turn","t":1,"prov":{"redacted":true}}\n', { 'content-type': 'text/plain' }));
   assert.deepEqual([ep.status, JSON.parse(ep.text)], [200, { ok: true }]);
   assert.deepEqual(JSON.parse((await request(port, write('DELETE', '/api/episodes?sid=e1'))).text), { ok: true });
-  assert.ok(fs.existsSync(path.join(storeDir, 'salt')));
+});
+
+test('a post the phone drops partway through its body leaves the server serving', async (t) => {
+  const { port } = await start(t);
+  const req = http.request({ host: '127.0.0.1', port, agent: false, method: 'POST', path: '/api/journal', headers: { host: HOST, origin: ORIGIN, 'content-length': '1000' } });
+  req.on('error', () => {});
+  req.write('{"sid":"nx-k",');
+  await new Promise((r) => setTimeout(r, 50));
+  req.destroy();
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal((await request(port)).status, 200);
 });
 
 test('a failed store write is a 500 and the server keeps serving', async (t) => {
@@ -252,7 +263,10 @@ test('when the phone gives up on hearing, the call to whisper is dropped', async
   });
   const { port } = await start(t, { whisperUrl: whisper.url });
   abandon(port, '/api/llm?target=groq-audio', 'x', reached);
-  assert.ok(await until(() => dropped));
+  assert.ok(await until(() => dropped && console.log.mock.calls.length));
+  // Nothing was answered, so the line says so rather than a status never sent.
+  const [line] = console.log.mock.calls.map((c) => JSON.parse(c.arguments[0]));
+  assert.deepEqual([line.path, line.status, line.cut], ['/api/llm', null, true]);
 });
 
 test('a stream the phone gives up on still leaves its log line', async (t) => {

@@ -112,7 +112,7 @@ function sendJson(res, status, body) {
 
 class TooBig extends Error {}
 
-// Counted as it arrives, whatever Content-Length says. Past the cap the rest is left unread.
+// Counted as it arrives, whatever Content-Length says. Past the cap the rest is dropped unkept.
 function readBody(req, cap) {
   return new Promise((resolve, reject) => {
     const chunks = [];
@@ -120,11 +120,9 @@ function readBody(req, cap) {
     req.on('data', (chunk) => {
       size += chunk.length;
       if (size <= cap) return chunks.push(chunk);
-      req.pause();
       reject(new TooBig());
     });
     req.on('end', () => resolve(Buffer.concat(chunks)));
-    req.on('error', reject);
   });
 }
 
@@ -163,7 +161,8 @@ async function serveStatic(res, pathname, opts) {
 
 // Hearing: the page's form goes to whisper as it came, multipart boundary and all; nothing else
 // of the request goes with it. Any failure is 503, never 429 (which parks the ear for two minutes).
-// When the phone gives up (its 8 s leash), so does whisper, which hears one clip at a time.
+// When the phone gives up (its 8 s leash), the call to whisper is dropped. Whether whisper then
+// stops the clip it is on is for the day-1 run to show.
 async function hear(res, form, contentType, whisperUrl) {
   const ctl = new AbortController();
   res.on('close', () => ctl.abort());
@@ -259,7 +258,9 @@ export function createOriginServer({ originUrl, appDir, thirdPartyDir, store, br
     // phone gave up, a stream broke) has its line too, marked `cut`.
     const note = {};
     res.on('close', () => {
-      const line = { method: req.method, path: url.pathname, status: res.statusCode, host, origin, ms: Date.now() - started, ...note };
+      // A request cut off before its answer began has no status: null, never Node's default 200.
+      const status = res.headersSent ? res.statusCode : null;
+      const line = { method: req.method, path: url.pathname, status, host, origin, ms: Date.now() - started, ...note };
       if (!res.writableFinished) line.cut = true;
       if (url.pathname.startsWith('/api/llm')) line.target = url.searchParams.get('target');
       console.log(JSON.stringify(line));
