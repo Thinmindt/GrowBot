@@ -309,15 +309,16 @@ named by an HMAC of it under a random salt, so the key is never written.
 - Every post replaces `live.json`. A `chunk` or `dream` post also appends its rows to
   `archive.ndjson`, each exact row once, and, when it carried rows, a line to `posts.ndjson` (time,
   reason, rows sent and appended, `redacted`, the boot header). Only then does it answer
-  `archived: true`, which is what lets the page drop those rows. An append cut short leaves a line
-  that does not parse; the next append starts on a fresh line, and a forget passes over it.
+  `archived: true`, which is what lets the page drop those rows. An append that fails is taken back
+  before the 500, so the page's retry writes and syncs the rows again. One cut short by a power cut
+  leaves a line that does not parse; the next append starts on a fresh line, and a forget passes over it.
 - Episode lines are kept when they parse, have `t` and `kind`, and their `prov.redacted` is `true`.
   A refused episodes post is silent on the phone, so check the store and the log.
 - `DELETE /api/journal?sid=` and `DELETE /api/episodes?sid=` first write `fence.json`, the latest of
   the server's time, the creature's newest row and any earlier fence, then remove its other files; rows
   and lines at or before the fence are dropped from then on, so an older tab cannot write them back. A
-  fence never moves back: one set by a phone clock far ahead holds every later row off until that
-  creature's `fence.json` is removed by hand. A forget answers
+  fence never moves back: one set by a phone clock far ahead drops every row stamped before it until
+  that creature's `fence.json` is removed by hand. A forget answers
   `{ok: true}`, also for a key the store never saw. A dream checkpoint after a forget writes a new
   `live.json` and nothing else (the pane's "a short checkpoint when he dreams").
 - One write at a time per creature, and the whole folder is capped at 500 MiB (507).

@@ -125,18 +125,25 @@ test('a chunk whose archive write fails is not acknowledged', async (t) => {
   await assert.rejects(store.journalPost(snap([row(1)], { reason: 'chunk' }), 100));
 });
 
-test('an archive append that lands and then fails, retried, stores each row once', async (t) => {
+test('an archive append whose sync fails is written and synced again on the retry, each row once', async (t) => {
   const { dir, store } = open(t);
   const real = fsp.open;
-  const opened = t.mock.method(fsp, 'open', async (file, ...rest) => {
+  let syncs = 0;
+  t.mock.method(fsp, 'open', async (file, ...rest) => {
     const fh = await real(file, ...rest);
-    if (String(file).endsWith('archive.ndjson')) fh.sync = async () => { throw Object.assign(new Error('disk'), { code: 'EIO' }); };
+    if (String(file).endsWith('archive.ndjson')) {
+      const sync = fh.sync.bind(fh);
+      fh.sync = async () => {
+        if (syncs++ === 0) throw Object.assign(new Error('disk'), { code: 'EIO' });
+        return sync();
+      };
+    }
     return fh;
   });
   const post = snap([row(1), row(2), row(3)], { reason: 'chunk' });
   await assert.rejects(store.journalPost(post, 100));
-  opened.mock.restore();
   await store.journalPost(post, 100);
+  assert.equal(syncs, 2); // the rows acknowledged are the ones a sync that succeeded wrote
   assert.deepEqual(lines(dir, 'archive.ndjson').map((l) => JSON.parse(l).t), [1, 2, 3]);
 });
 

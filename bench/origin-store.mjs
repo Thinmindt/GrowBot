@@ -37,15 +37,21 @@ async function writeWhole(file, text) {
   await fsp.rename(tmp, file);
 }
 
-// An append cut short (a power cut, a full disk) leaves a last line with no newline: the next
-// append starts on a line of its own rather than joining it.
+// An append cut short by a power cut leaves a last line with no newline: the next append starts on
+// a line of its own rather than joining it. An append that fails is taken back, since a failed sync
+// leaves bytes that read back but may never reach the disk: the retry writes and syncs them again.
 async function appendSynced(file, text) {
   const fh = await fsp.open(file, 'a+');
   try {
     const { size } = await fh.stat();
     const { buffer } = size ? await fh.read(Buffer.alloc(1), 0, 1, size - 1) : { buffer: Buffer.from('\n') };
-    await fh.writeFile((buffer[0] === 10 ? '' : '\n') + text);
-    await fh.sync();
+    try {
+      await fh.writeFile((buffer[0] === 10 ? '' : '\n') + text);
+      await fh.sync();
+    } catch (err) {
+      await fh.truncate(size);
+      throw err;
+    }
   } finally {
     await fh.close();
   }
@@ -131,8 +137,7 @@ export function createStore(dir, { maxStore = MAX_STORE } = {}) {
       // An archived row never changes, so a row the archive holds is the exact same line.
       const hashes = rows.length ? await archiveHashes(h) : new Set();
       const fresh = rows.map((row) => JSON.stringify(row)).filter((line) => !hashes.has(sha(line)));
-      // An append that fails may still have landed: drop the hashes so the retry reads the file.
-      if (fresh.length) await appendSynced(path.join(h, 'archive.ndjson'), fresh.join('\n') + '\n').catch((err) => { seen.delete(h); throw err; });
+      if (fresh.length) await appendSynced(path.join(h, 'archive.ndjson'), fresh.join('\n') + '\n');
       fresh.forEach((line) => hashes.add(sha(line)));
       // A checkpoint with no rows (notes off after a forget) leaves only its snapshot.
       if (sent.length) {
