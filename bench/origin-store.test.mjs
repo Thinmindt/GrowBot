@@ -125,6 +125,21 @@ test('a chunk whose archive write fails is not acknowledged', async (t) => {
   await assert.rejects(store.journalPost(snap([row(1)], { reason: 'chunk' }), 100));
 });
 
+test('an archive append that lands and then fails, retried, stores each row once', async (t) => {
+  const { dir, store } = open(t);
+  const real = fsp.open;
+  const opened = t.mock.method(fsp, 'open', async (file, ...rest) => {
+    const fh = await real(file, ...rest);
+    if (String(file).endsWith('archive.ndjson')) fh.sync = async () => { throw Object.assign(new Error('disk'), { code: 'EIO' }); };
+    return fh;
+  });
+  const post = snap([row(1), row(2), row(3)], { reason: 'chunk' });
+  await assert.rejects(store.journalPost(post, 100));
+  opened.mock.restore();
+  await store.journalPost(post, 100);
+  assert.deepEqual(lines(dir, 'archive.ndjson').map((l) => JSON.parse(l).t), [1, 2, 3]);
+});
+
 test('a torn last line neither swallows the next row nor blocks a forget', async (t) => {
   const { dir, store } = open(t);
   await store.journalPost(snap([row(1)], { reason: 'chunk' }), 100);

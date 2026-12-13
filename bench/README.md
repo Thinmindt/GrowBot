@@ -313,9 +313,11 @@ named by an HMAC of it under a random salt, so the key is never written.
   that does not parse; the next append starts on a fresh line, and a forget passes over it.
 - Episode lines are kept when they parse, have `t` and `kind`, and their `prov.redacted` is `true`.
   A refused episodes post is silent on the phone, so check the store and the log.
-- `DELETE /api/journal?sid=` and `DELETE /api/episodes?sid=` first write `fence.json`, the later of
-  the server's time and the creature's newest row, then remove its other files; rows and lines at or
-  before the fence are dropped from then on, so an older tab cannot write them back. A forget answers
+- `DELETE /api/journal?sid=` and `DELETE /api/episodes?sid=` first write `fence.json`, the latest of
+  the server's time, the creature's newest row and any earlier fence, then remove its other files; rows
+  and lines at or before the fence are dropped from then on, so an older tab cannot write them back. A
+  fence never moves back: one set by a phone clock far ahead holds every later row off until that
+  creature's `fence.json` is removed by hand. A forget answers
   `{ok: true}`, also for a key the store never saw. A dream checkpoint after a forget writes a new
   `live.json` and nothing else (the pane's "a short checkpoint when he dreams").
 - One write at a time per creature, and the whole folder is capped at 500 MiB (507).

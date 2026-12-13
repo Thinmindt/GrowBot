@@ -131,7 +131,8 @@ export function createStore(dir, { maxStore = MAX_STORE } = {}) {
       // An archived row never changes, so a row the archive holds is the exact same line.
       const hashes = rows.length ? await archiveHashes(h) : new Set();
       const fresh = rows.map((row) => JSON.stringify(row)).filter((line) => !hashes.has(sha(line)));
-      if (fresh.length) await appendSynced(path.join(h, 'archive.ndjson'), fresh.join('\n') + '\n');
+      // An append that fails may still have landed: drop the hashes so the retry reads the file.
+      if (fresh.length) await appendSynced(path.join(h, 'archive.ndjson'), fresh.join('\n') + '\n').catch((err) => { seen.delete(h); throw err; });
       fresh.forEach((line) => hashes.add(sha(line)));
       // A checkpoint with no rows (notes off after a forget) leaves only its snapshot.
       if (sent.length) {
