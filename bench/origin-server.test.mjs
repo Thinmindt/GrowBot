@@ -1,0 +1,322 @@
+// Run: node --test bench/origin-server.test.mjs
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { fileURLToPath } from 'node:url';
+import { createOriginServer, originRefusal, guard, configAnswer, CONFIG_SLUG } from './origin-server.mjs';
+import { createStore } from './origin-store.mjs';
+
+const ORIGIN = 'https://box.example.ts.net:8443';
+const HOST = 'box.example.ts.net:8443';
+const SERVER = fileURLToPath(new URL('./origin-server.mjs', import.meta.url));
+
+test('it will not start on a name the page runs unredacted on, or without https', () => {
+  for (const url of ['http://box.example.ts.net:8443', 'https://localhost:8443', 'https://127.0.0.1', 'https://box.local:8443', 'https://BOX.LOCAL', 'not a url']) {
+    assert.ok(originRefusal(url), url);
+  }
+  for (const url of [ORIGIN, 'https://100.101.102.103:8443', 'https://box.example.ts.net']) assert.equal(originRefusal(url), null, url);
+});
+
+test('the names it refuses are the ones the page runs unredacted on, read from the page', () => {
+  const page = fs.readFileSync(fileURLToPath(new URL('../app/v3/next.html', import.meta.url)), 'utf8');
+  const clauses = page.match(/function isStaging\(\)\{[^}]*return ([^;]*);/)[1].split('||');
+  const names = clauses.map((c) => c.match(/^h==="([^"]+)"$/)?.[1]).filter(Boolean);
+  const endings = clauses.map((c) => c.match(/^h\.slice\(-\d+\)==="([^"]+)"$/)?.[1]).filter(Boolean);
+  // A clause of any other form fails here, so the refusal is looked at again.
+  assert.equal(names.length + endings.length, clauses.length, clauses.join(' || '));
+  assert.deepEqual([names, endings], [['phone-body-staging.vercel.app', 'localhost', '127.0.0.1'], ['.local']]);
+  // The vercel name is a deploy this computer cannot hold.
+  for (const name of names.slice(1)) assert.ok(originRefusal(`https://${name}:8443`), name);
+  for (const ending of endings) assert.ok(originRefusal(`https://box${ending}:8443`), ending);
+});
+
+test('run from the command line, it refuses a localhost origin and otherwise listens on 127.0.0.1', async (t) => {
+  const store = fs.mkdtempSync(path.join(os.tmpdir(), 'origin-cli-'));
+  t.after(() => fs.rmSync(store, { recursive: true, force: true }));
+  const env = { ORIGIN_PORT: '0', ORIGIN_STORE_DIR: path.join(store, 's') };
+  const refused = spawn(process.execPath, [SERVER], { env: { ...env, ORIGIN_URL: 'https://localhost:8443' } });
+  const [code] = await once(refused, 'exit');
+  assert.equal(code, 1);
+  assert.equal(fs.existsSync(env.ORIGIN_STORE_DIR), false); // refused before the store is made
+
+  const child = spawn(process.execPath, [SERVER], { env: { ...env, ORIGIN_URL: ORIGIN } });
+  t.after(() => child.kill());
+  const [line] = await once(child.stdout, 'data');
+  const port = Number(String(line).match(/^creature origin on 127\.0\.0\.1:(\d+) for https:\/\/box\.example\.ts\.net:8443/)[1]);
+  assert.equal((await request(port, { path: '/api/config' })).status, 200);
+});
+
+test('the guard: the right Host, and the origin\'s own Origin on every write and on any read that names one', () => {
+  const opts = { host: HOST, origin: ORIGIN };
+  const g = (method, host, origin) => guard({ method, host, origin }, opts)?.status ?? 'ok';
+  assert.equal(g('GET', HOST, undefined), 'ok');
+  assert.equal(g('GET', HOST, ORIGIN), 'ok');
+  assert.equal(g('POST', HOST, ORIGIN), 'ok');
+  assert.equal(g('GET', 'box.example.ts.net', undefined), 403); // the port is part of the host
+  assert.equal(g('GET', '127.0.0.1:8791', undefined), 403);
+  assert.equal(g('GET', HOST, 'https://evil.example'), 403);
+  for (const m of ['POST', 'DELETE', 'OPTIONS', 'PUT']) {
+    assert.equal(g(m, HOST, undefined), 403, m);
+    assert.equal(g(m, HOST, 'null'), 403, m);
+  }
+});
+
+test('the config answer has exactly the eight keys, with a nonzero updatedAt', () => {
+  assert.deepEqual(configAnswer(1765500000000),{ ok: true, fast: CONFIG_SLUG, active: CONFIG_SLUG, dream: CONFIG_SLUG, fallback: CONFIG_SLUG, fe: 0, da: 0, updatedAt: 1765500000000 });
+});
+
+async function start(t, more = {}) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'origin-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const appDir = path.join(root, 'app');
+  fs.mkdirSync(path.join(appDir, 'v3'), { recursive: true });
+  fs.writeFileSync(path.join(appDir, 'v3', 'next.html'), '<p>creature</p>');
+  fs.writeFileSync(path.join(appDir, 'v3', 'face.js'), 'x');
+  const thirdPartyDir = path.join(root, 'third-party');
+  fs.mkdirSync(path.join(thirdPartyDir, 'v3'), { recursive: true });
+  fs.writeFileSync(path.join(thirdPartyDir, 'v3', 'mespeak.js'), 'voice');
+  fs.writeFileSync(path.join(thirdPartyDir, 'face.tflite'), 'm');
+  fs.writeFileSync(path.join(thirdPartyDir, 'face.task'), 'm');
+  fs.writeFileSync(path.join(root, 'secret.txt'), 'outside');
+  const storeDir = path.join(root, 'store');
+  const server = createOriginServer({ originUrl: ORIGIN, appDir, thirdPartyDir, store: createStore(storeDir), brainMap: {}, ...more });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  t.mock.method(console, 'log', () => {});
+  t.mock.method(console, 'error', () => {});
+  return { port: server.address().port, storeDir };
+}
+
+// A raw request, so every header (Host and Origin included) is what the test says.
+function request(port, { method = 'GET', path: p = '/', headers = {}, body } = {}) {
+  return new Promise((resolve, reject) => {
+    const sent = Object.fromEntries(Object.entries({ host: HOST, ...headers }).filter(([, v]) => v !== undefined));
+    const req = http.request({ host: '127.0.0.1', port, agent: false, method, path: p, headers: sent }, (res) => {
+      let text = '';
+      res.on('data', (c) => (text += c));
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, text }));
+      res.on('error', reject);
+    });
+    req.on('error', reject);
+    req.end(body);
+  });
+}
+const write = (method, p, body, headers = {}) => ({ method, path: p, body, headers: { origin: ORIGIN, ...headers } });
+
+test('the page is served at / and /move with the script policy, and files from app/ then the third-party folder', async (t) => {
+  const { port } = await start(t);
+  for (const p of ['/', '/move', '/?id=abc&mode=legs']) {
+    const page = await request(port, { path: p });
+    assert.equal(page.text, '<p>creature</p>', p);
+    assert.equal(page.headers['content-type'], 'text/html; charset=utf-8');
+    assert.match(page.headers['content-security-policy'], /^script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob:; worker-src 'self' blob:$/);
+    assert.equal(page.headers['referrer-policy'], 'same-origin');
+    assert.equal(page.headers['cache-control'], 'no-cache');
+    assert.equal(page.headers['x-gb-bld'], undefined);
+  }
+  assert.equal((await request(port, { path: '/v3/face.js?v=3' })).text, 'x');
+  assert.equal((await request(port, { path: '/v3/mespeak.js' })).text, 'voice');
+  assert.equal((await request(port, { path: '/face.tflite' })).headers['content-type'], 'application/octet-stream');
+  assert.equal((await request(port, { path: '/face.task' })).headers['content-type'], 'application/octet-stream'); // a kind the list does not name
+  assert.equal((await request(port, { method: 'HEAD', path: '/v3/face.js' })).status, 200);
+  for (const p of ['/members', '/_vercel/insights/script.js', '/v3', '/%2e%2e%2fsecret.txt', '/%2e%2e/%2e%2e/secret.txt']) {
+    assert.equal((await request(port, { path: p })).status, 404, p);
+  }
+  assert.equal((await request(port, { path: '/%00' })).status, 404);
+  assert.equal((await request(port, { path: '/%E0%A4%A' })).status, 400);
+  assert.equal((await request(port, { path: 'http://[' })).status, 400);
+  assert.equal((await request(port)).status, 200); // and the server is still there
+  assert.equal((await request(port, write('POST', '/v3/face.js', 'x'))).status, 405);
+  assert.equal((await request(port, { headers: { host: 'localhost:8791' } })).status, 403);
+});
+
+test('the fixed answers', async (t) => {
+  const { port } = await start(t);
+  const config = JSON.parse((await request(port, { path: '/api/config' })).text);
+  assert.ok(config.updatedAt > 0);
+  const minted = JSON.parse((await request(port, write('POST', '/api/device'))).text);
+  assert.equal(minted.ok, true);
+  assert.match(minted.token, /^[0-9a-f]{48}$/);
+  assert.match(minted.did, /^[0-9a-f]{16}$/);
+  assert.notEqual(JSON.parse((await request(port, write('POST', '/api/device'))).text).token, minted.token);
+  assert.deepEqual(JSON.parse((await request(port, { path: '/api/device' })).text), { ok: true, hasPass: true });
+  assert.equal((await request(port, write('POST', '/api/hit', '{}'))).status, 204);
+  assert.equal((await request(port, write('POST', '/api/ev', '{}'))).status, 204);
+  for (const p of ['/api/models', '/api/llm?target=deepinfra-audio', '/api/llm?target=openrouter-audio', '/api/fish-tts', '/api/gallery?type=policy', '/api/redeem', '/api/transfer', '/api/feedback', '/api/dream-art']) {
+    const res = await request(port, write('POST', p, '{}'));
+    assert.deepEqual([res.status, res.text], [501, '{"error":"not_here"}'], p);
+  }
+});
+
+test('the journal: a text/plain post is stored, a watch registration gets a JSON 400, and a body past 81,920 bytes is 413', async (t) => {
+  const { port, storeDir } = await start(t);
+  const snap = JSON.stringify({ sid: 'nx-k', redacted: true, reason: 'chunk', log: [{ t: 1, e: 'boot' }] });
+  const res = await request(port, write('POST', '/api/journal', snap, { 'content-type': 'text/plain;charset=UTF-8' }));
+  assert.deepEqual([res.status, JSON.parse(res.text)], [200, { ok: true, archived: true }]);
+  const beacon = await request(port, write('POST', '/api/journal', snap, { 'content-type': 'application/json' }));
+  assert.equal(beacon.status, 200);
+  const watch = await request(port, write('POST', '/api/journal', JSON.stringify({ op: 'watchid', sid: 'nx-k', w: 'a'.repeat(32) })));
+  assert.deepEqual([watch.status, JSON.parse(watch.text).ok], [400, false]);
+  assert.equal((await request(port, write('POST', '/api/journal', '{'))).status, 400);
+  const big = JSON.stringify({ sid: 'nx-k', redacted: true, log: [{ t: 2, e: 'x', pad: 'p'.repeat(81920) }] });
+  assert.equal((await request(port, write('POST', '/api/journal', big))).status, 413);
+  const del = await request(port, write('DELETE', '/api/journal?sid=nx-k'));
+  assert.deepEqual([del.status, JSON.parse(del.text)], [200, { ok: true }]);
+  const ep = await request(port, write('POST', '/api/episodes?sid=e1', '{"kind":"turn","t":1,"prov":{"redacted":true}}\n', { 'content-type': 'text/plain' }));
+  assert.deepEqual([ep.status, JSON.parse(ep.text)], [200, { ok: true }]);
+  assert.deepEqual(JSON.parse((await request(port, write('DELETE', '/api/episodes?sid=e1'))).text), { ok: true });
+});
+
+test('a post the phone drops partway through its body leaves the server serving', async (t) => {
+  const { port } = await start(t);
+  const req = http.request({ host: '127.0.0.1', port, agent: false, method: 'POST', path: '/api/journal', headers: { host: HOST, origin: ORIGIN, 'content-length': '1000' } });
+  req.on('error', () => {});
+  req.write('{"sid":"nx-k",');
+  await new Promise((r) => setTimeout(r, 50));
+  req.destroy();
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal((await request(port)).status, 200);
+});
+
+test('a failed store write is a 500 and the server keeps serving', async (t) => {
+  const failing = { journalPost: async () => { throw new Error('disk'); } };
+  const { port } = await start(t, { store: failing });
+  const res = await request(port, write('POST', '/api/journal', '{"sid":"k","redacted":true}'));
+  assert.deepEqual([res.status, JSON.parse(res.text)], [500, { ok: false, error: 'failed' }]);
+  assert.equal((await request(port)).status, 200);
+});
+
+// A stand-in for whisper.cpp's server.
+async function fakeWhisper(t, answer) {
+  const seen = [];
+  const server = http.createServer(async (req, res) => {
+    let body = '';
+    for await (const c of req) body += c;
+    seen.push({ headers: req.headers, body });
+    answer(res);
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  return { url: `http://127.0.0.1:${server.address().port}/inference`, seen };
+}
+
+test('hearing goes to whisper with its form as sent, and nothing else of the request', async (t) => {
+  const whisper = await fakeWhisper(t, (res) => {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end('{"text":"hello","segments":[{"no_speech_prob":0.1}]}');
+  });
+  const { port } = await start(t, { whisperUrl: whisper.url });
+  const type = 'multipart/form-data; boundary=----gb123';
+  const form = '------gb123\r\nContent-Disposition: form-data; name="model"\r\n\r\nwhisper-large-v3-turbo\r\n------gb123--\r\n';
+  const res = await request(port, write('POST', '/api/llm?target=groq-audio', form, { 'content-type': type, 'x-pb-device': 'tok', referer: ORIGIN + '/', 'accept-encoding': 'br' }));
+  assert.deepEqual([res.status, JSON.parse(res.text).text], [200, 'hello']);
+  assert.equal(whisper.seen[0].headers['content-type'], type);
+  assert.equal(whisper.seen[0].body, form);
+  for (const h of ['origin', 'referer', 'x-pb-device']) assert.equal(whisper.seen[0].headers[h], undefined, h);
+  assert.notEqual(whisper.seen[0].headers['accept-encoding'], 'br'); // fetch's own, which it decodes itself
+});
+
+test('a whisper that fails or is not there is 503 JSON, never 429', async (t) => {
+  const busy = await fakeWhisper(t, (res) => {
+    res.writeHead(429);
+    res.end('slow down');
+  });
+  const failing = await fakeWhisper(t, (res) => {
+    res.writeHead(500, { 'content-type': 'application/json' });
+    res.end('{"error":"model not loaded"}');
+  });
+  for (const whisperUrl of [busy.url, failing.url, 'http://127.0.0.1:9/inference', undefined]) {
+    const { port } = await start(t, { whisperUrl });
+    const res = await request(port, write('POST', '/api/llm?target=groq-audio', 'x', { 'content-type': 'multipart/form-data; boundary=b' }));
+    assert.deepEqual([res.status, res.text], [503, '{"error":"ear_down"}'], String(whisperUrl));
+  }
+});
+
+// Sends a request and destroys it once `ready` says so, without waiting for an answer.
+function abandon(port, p, body, ready) {
+  const req = http.request({ host: '127.0.0.1', port, agent: false, method: 'POST', path: p, headers: { host: HOST, origin: ORIGIN, 'content-type': 'text/plain' } });
+  req.on('error', () => {});
+  req.on('response', (res) => res.once('data', () => req.destroy()));
+  req.end(body);
+  ready.then(() => req.destroy());
+}
+const until = async (check) => {
+  for (let i = 0; i < 100 && !check(); i++) await new Promise((r) => setTimeout(r, 10));
+  return check();
+};
+
+test('when the phone gives up on hearing, the call to whisper is dropped', async (t) => {
+  let heard;
+  const reached = new Promise((r) => (heard = r));
+  let dropped = false;
+  const whisper = await fakeWhisper(t, (res) => {
+    res.on('close', () => (dropped = true));
+    heard();
+  });
+  const { port } = await start(t, { whisperUrl: whisper.url });
+  abandon(port, '/api/llm?target=groq-audio', 'x', reached);
+  assert.ok(await until(() => dropped && console.log.mock.calls.length));
+  // Nothing was answered, so the line says so rather than a status never sent.
+  const [line] = console.log.mock.calls.map((c) => JSON.parse(c.arguments[0]));
+  assert.deepEqual([line.path, line.status, line.cut], ['/api/llm', null, true]);
+});
+
+test('a stream the phone gives up on still leaves its log line', async (t) => {
+  const mm = http.createServer(async (req, res) => {
+    for await (const c of req);
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.write('data: {"choices":[]}\n\n'); // and holds the rest
+  });
+  await new Promise((r) => mm.listen(0, '127.0.0.1', r));
+  t.after(() => {
+    mm.closeAllConnections();
+    mm.close();
+  });
+  const brainMap = { [CONFIG_SLUG]: { model: 'm', effort: 'drop', responseFormat: 'drop' } };
+  const { port } = await start(t, { brainMap, mammouthBase: `http://127.0.0.1:${mm.address().port}/v1`, mammouthKey: 'k' });
+  abandon(port, '/api/llm-stream?target=openrouter', JSON.stringify({ model: CONFIG_SLUG, messages: [] }), new Promise(() => {}));
+  const logged = () => console.log.mock.calls.map((c) => JSON.parse(c.arguments[0]));
+  assert.ok(await until(() => logged().length));
+  assert.deepEqual([logged()[0].path, logged()[0].status, logged()[0].up, logged()[0].cut], ['/api/llm-stream', 200, 200, true]);
+});
+
+test('the brain lanes reach Mammouth through the adapter', async (t) => {
+  const mm = http.createServer(async (req, res) => {
+    for await (const c of req);
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end('{"choices":[{"message":{"content":"ok"}}]}');
+  });
+  await new Promise((r) => mm.listen(0, '127.0.0.1', r));
+  t.after(() => mm.close());
+  const brainMap = { [CONFIG_SLUG]: { model: 'm', effort: 'drop', responseFormat: 'drop' } };
+  const { port } = await start(t, { brainMap, mammouthBase: `http://127.0.0.1:${mm.address().port}/v1`, mammouthKey: 'k' });
+  for (const p of ['/api/llm?target=openrouter', '/api/llm-stream?target=openrouter']) {
+    const res = await request(port, write('POST', p, JSON.stringify({ model: CONFIG_SLUG, messages: [] }), { 'content-type': 'application/json' }));
+    assert.deepEqual([res.status, res.text], [200, '{"choices":[{"message":{"content":"ok"}}]}'], p);
+  }
+});
+
+test('the log line holds no query string, header value or body', async (t) => {
+  const { port } = await start(t);
+  await request(port, write('POST', '/api/fish-tts?sid=SECRET-SID', '{"text":"BODY-WORDS"}', { 'x-fish-key': 'FISH-KEY', cookie: 'COOKIE' }));
+  await request(port, { path: '/?id=PAIR-CODE&mode=legs' });
+  await request(port, write('POST', '/api/llm?target=deepinfra-audio', 'x'));
+  // A line is written when its answer finishes, which can be just after the client has it.
+  for (let i = 0; i < 100 && console.log.mock.calls.length < 3; i++) await new Promise((r) => setTimeout(r, 10));
+  const logged = console.log.mock.calls.map((c) => c.arguments.join(' '));
+  for (const secret of ['SECRET-SID', 'BODY-WORDS', 'FISH-KEY', 'COOKIE', 'PAIR-CODE']) {
+    assert.ok(!logged.some((l) => l.includes(secret)), secret);
+  }
+  const lines = logged.map((l) => JSON.parse(l));
+  assert.deepEqual(Object.keys(lines[0]).sort(), ['host', 'method', 'ms', 'origin', 'path', 'status']);
+  assert.deepEqual([lines[0].path, lines[0].status, lines[0].host, lines[0].origin], ['/api/fish-tts', 501, HOST, ORIGIN]);
+  assert.equal(lines[2].target, 'deepinfra-audio');
+});

@@ -1,0 +1,7 @@
+{
+  "google/gemini-3.8-flash": {
+    "model": "gemini-3.8-flash",
+    "effort": "reasoning_effort",
+    "responseFormat": "pass"
+  }
+}
