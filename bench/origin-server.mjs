@@ -152,7 +152,7 @@ async function serveStatic(res, pathname, opts) {
   if (!found) return sendText(res, 404, 'Not found');
   res.writeHead(200, {
     ...HEADERS,
-    'Content-Type': MIME[path.extname(found.file).toLowerCase()] || 'application/octet-stream',
+    'Content-Type': MIME[path.extname(found.file)] || 'application/octet-stream',
     'Content-Length': found.size,
     'Cache-Control': 'no-cache',
   });
@@ -163,9 +163,12 @@ async function serveStatic(res, pathname, opts) {
 
 // Hearing: the page's form goes to whisper as it came, multipart boundary and all; nothing else
 // of the request goes with it. Any failure is 503, never 429 (which parks the ear for two minutes).
+// When the phone gives up (its 8 s leash), so does whisper, which hears one clip at a time.
 async function hear(res, form, contentType, whisperUrl) {
+  const ctl = new AbortController();
+  res.on('close', () => ctl.abort());
   try {
-    const up = await fetch(whisperUrl, { method: 'POST', headers: { 'content-type': contentType }, body: form });
+    const up = await fetch(whisperUrl, { method: 'POST', headers: { 'content-type': contentType }, body: form, signal: ctl.signal });
     if (!up.ok) throw new Error('whisper ' + up.status);
     return sendJson(res, 200, await up.json());
   } catch {
@@ -252,10 +255,12 @@ export function createOriginServer({ originUrl, appDir, thirdPartyDir, store, br
       return sendText(res, 400, 'Bad Request');
     }
     // One line per request, and never the whole URL: the query carries the pairing code and the
-    // journal key. No headers and no bodies either.
+    // journal key. No headers and no bodies either. Written on close, so an answer cut off (the
+    // phone gave up, a stream broke) has its line too, marked `cut`.
     const note = {};
-    res.on('finish', () => {
+    res.on('close', () => {
       const line = { method: req.method, path: url.pathname, status: res.statusCode, host, origin, ms: Date.now() - started, ...note };
+      if (!res.writableFinished) line.cut = true;
       if (url.pathname.startsWith('/api/llm')) line.target = url.searchParams.get('target');
       console.log(JSON.stringify(line));
     });
@@ -265,7 +270,7 @@ export function createOriginServer({ originUrl, appDir, thirdPartyDir, store, br
     if (url.pathname.startsWith('/api/')) {
       return api(req, res, url, opts, note).catch((err) => {
         if (err instanceof TooBig) return sendJson(res, 413, { ok: false, error: 'too_big' });
-        console.error('api failed:', url.pathname, err.code || 'error');
+        console.error('api failed:', url.pathname, err.code);
         sendJson(res, 500, { ok: false, error: 'failed' });
       });
     }

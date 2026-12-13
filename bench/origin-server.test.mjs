@@ -22,6 +22,18 @@ test('it will not start on a name the page runs unredacted on, or without https'
   for (const url of [ORIGIN, 'https://100.101.102.103:8443', 'https://box.example.ts.net']) assert.equal(originRefusal(url), null, url);
 });
 
+test('the names it refuses are the ones the page runs unredacted on, read from the page', () => {
+  const page = fs.readFileSync(fileURLToPath(new URL('../app/v3/next.html', import.meta.url)), 'utf8');
+  const rule = page.match(/function isStaging\(\)\{[^}]*\}/)[0];
+  const names = [...rule.matchAll(/h==="([^"]+)"/g)].map((m) => m[1]);
+  const endings = [...rule.matchAll(/h\.slice\(-\d+\)==="([^"]+)"/g)].map((m) => m[1]);
+  // A new kind of clause in the page's rule fails here, so the refusal is looked at again.
+  assert.deepEqual([names, endings], [['phone-body-staging.vercel.app', 'localhost', '127.0.0.1'], ['.local']]);
+  // The vercel name is a deploy this computer cannot hold.
+  for (const name of names.slice(1)) assert.ok(originRefusal(`https://${name}:8443`), name);
+  for (const ending of endings) assert.ok(originRefusal(`https://box${ending}:8443`), ending);
+});
+
 test('run from the command line, it refuses a localhost origin and otherwise listens on 127.0.0.1', async (t) => {
   const store = fs.mkdtempSync(path.join(os.tmpdir(), 'origin-cli-'));
   t.after(() => fs.rmSync(store, { recursive: true, force: true }));
@@ -54,9 +66,7 @@ test('the guard: the right Host, and the origin\'s own Origin on every write and
 });
 
 test('the config answer has exactly the eight keys, with a nonzero updatedAt', () => {
-  const c = configAnswer(1765500000000);
-  assert.deepEqual(Object.keys(c).sort(), ['active', 'da', 'dream', 'fallback', 'fast', 'fe', 'ok', 'updatedAt']);
-  assert.deepEqual(c, { ok: true, fast: CONFIG_SLUG, active: CONFIG_SLUG, dream: CONFIG_SLUG, fallback: CONFIG_SLUG, fe: 0, da: 0, updatedAt: 1765500000000 });
+  assert.deepEqual(configAnswer(1765500000000),{ ok: true, fast: CONFIG_SLUG, active: CONFIG_SLUG, dream: CONFIG_SLUG, fallback: CONFIG_SLUG, fe: 0, da: 0, updatedAt: 1765500000000 });
 });
 
 async function start(t, more = {}) {
@@ -70,6 +80,7 @@ async function start(t, more = {}) {
   fs.mkdirSync(path.join(thirdPartyDir, 'v3'), { recursive: true });
   fs.writeFileSync(path.join(thirdPartyDir, 'v3', 'mespeak.js'), 'voice');
   fs.writeFileSync(path.join(thirdPartyDir, 'face.tflite'), 'm');
+  fs.writeFileSync(path.join(thirdPartyDir, 'face.task'), 'm');
   fs.writeFileSync(path.join(root, 'secret.txt'), 'outside');
   const storeDir = path.join(root, 'store');
   const server = createOriginServer({ originUrl: ORIGIN, appDir, thirdPartyDir, store: createStore(storeDir), brainMap: {}, ...more });
@@ -110,6 +121,7 @@ test('the page is served at / and /move with the script policy, and files from a
   assert.equal((await request(port, { path: '/v3/face.js?v=3' })).text, 'x');
   assert.equal((await request(port, { path: '/v3/mespeak.js' })).text, 'voice');
   assert.equal((await request(port, { path: '/face.tflite' })).headers['content-type'], 'application/octet-stream');
+  assert.equal((await request(port, { path: '/face.task' })).headers['content-type'], 'application/octet-stream'); // a kind the list does not name
   assert.equal((await request(port, { method: 'HEAD', path: '/v3/face.js' })).status, 200);
   for (const p of ['/members', '/_vercel/insights/script.js', '/v3', '/%2e%2e%2fsecret.txt', '/%2e%2e/%2e%2e/secret.txt']) {
     assert.equal((await request(port, { path: p })).status, 404, p);
@@ -178,7 +190,10 @@ async function fakeWhisper(t, answer) {
     answer(res);
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
   return { url: `http://127.0.0.1:${server.address().port}/inference`, seen };
 }
 
@@ -212,6 +227,51 @@ test('a whisper that fails or is not there is 503 JSON, never 429', async (t) =>
     const res = await request(port, write('POST', '/api/llm?target=groq-audio', 'x', { 'content-type': 'multipart/form-data; boundary=b' }));
     assert.deepEqual([res.status, res.text], [503, '{"error":"ear_down"}'], String(whisperUrl));
   }
+});
+
+// Sends a request and destroys it once `ready` says so, without waiting for an answer.
+function abandon(port, p, body, ready) {
+  const req = http.request({ host: '127.0.0.1', port, agent: false, method: 'POST', path: p, headers: { host: HOST, origin: ORIGIN, 'content-type': 'text/plain' } });
+  req.on('error', () => {});
+  req.on('response', (res) => res.once('data', () => req.destroy()));
+  req.end(body);
+  ready.then(() => req.destroy());
+}
+const until = async (check) => {
+  for (let i = 0; i < 100 && !check(); i++) await new Promise((r) => setTimeout(r, 10));
+  return check();
+};
+
+test('when the phone gives up on hearing, the call to whisper is dropped', async (t) => {
+  let heard;
+  const reached = new Promise((r) => (heard = r));
+  let dropped = false;
+  const whisper = await fakeWhisper(t, (res) => {
+    res.on('close', () => (dropped = true));
+    heard();
+  });
+  const { port } = await start(t, { whisperUrl: whisper.url });
+  abandon(port, '/api/llm?target=groq-audio', 'x', reached);
+  assert.ok(await until(() => dropped));
+});
+
+test('a stream the phone gives up on still leaves its log line', async (t) => {
+  const mm = http.createServer(async (req, res) => {
+    for await (const c of req);
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.write('data: {"choices":[]}\n\n'); // and holds the rest
+  });
+  await new Promise((r) => mm.listen(0, '127.0.0.1', r));
+  t.after(() => {
+    mm.closeAllConnections();
+    mm.close();
+  });
+  const brainMap = { [CONFIG_SLUG]: { model: 'm', effort: 'drop', responseFormat: 'drop' } };
+  const { port } = await start(t, { brainMap, mammouthBase: `http://127.0.0.1:${mm.address().port}/v1`, mammouthKey: 'k' });
+  abandon(port, '/api/llm-stream?target=openrouter', JSON.stringify({ model: CONFIG_SLUG, messages: [] }), new Promise(() => {}));
+  const logged = () => console.log.mock.calls.map((c) => JSON.parse(c.arguments[0]));
+  assert.ok(await until(() => logged().length));
+  assert.deepEqual([logged()[0].path, logged()[0].status, logged()[0].up, logged()[0].cut], ['/api/llm-stream', 200, 200, true]);
 });
 
 test('the brain lanes reach Mammouth through the adapter', async (t) => {

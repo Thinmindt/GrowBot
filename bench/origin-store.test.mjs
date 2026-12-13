@@ -95,12 +95,54 @@ test('the archive is read back after a restart, so a resent chunk still adds not
   assert.deepEqual(lines(dir, 'archive.ndjson').map((l) => JSON.parse(l).t), [1, 2]);
 });
 
-test('a chunk that cannot be written is not acknowledged', async (t) => {
-  const { store } = open(t);
-  t.mock.method(fsp, 'open', async () => {
-    throw Object.assign(new Error('disk'), { code: 'EIO' });
+// fsp.open, failing for the files whose name ends as given and passing the rest through.
+function failOpen(t, ending) {
+  const real = fsp.open;
+  return t.mock.method(fsp, 'open', async (file, ...rest) => {
+    if (String(file).endsWith(ending)) throw Object.assign(new Error('disk'), { code: 'EIO' });
+    return real(file, ...rest);
   });
+}
+
+test('a chunk whose archive write fails is not acknowledged', async (t) => {
+  const { store } = open(t);
+  failOpen(t, 'archive.ndjson');
   await assert.rejects(store.journalPost(snap([row(1)], { reason: 'chunk' }), 100));
+});
+
+test('a torn last line neither swallows the next row nor blocks a forget', async (t) => {
+  const { dir, store } = open(t);
+  await store.journalPost(snap([row(1)], { reason: 'chunk' }), 100);
+  fs.appendFileSync(path.join(dir, only(dir, 'archive.ndjson')), '{"t":2,"e":"th'); // a power cut mid-append
+  await store.journalPost(snap([row(3)], { reason: 'chunk' }), 100);
+  assert.deepEqual(JSON.parse(lines(dir, 'archive.ndjson').at(-1)), row(3));
+  assert.deepEqual(await store.journalForget(SID), { status: 200, json: { ok: true } });
+  assert.deepEqual(filesIn(dir).filter((p) => p !== 'salt').map((p) => path.basename(p)), ['fence.json']);
+});
+
+test('a file or folder that goes while the store is measured takes no room', async (t) => {
+  const { dir, store } = open(t);
+  await store.journalPost(snap([row(1)], { reason: 'chunk' }), 100);
+  const gone = () => Object.assign(new Error('gone'), { code: 'ENOENT' });
+  const { stat, readdir } = fsp;
+  let statOnce = true;
+  let readdirOnce = true;
+  t.mock.method(fsp, 'stat', async (...a) => (statOnce ? ((statOnce = false), Promise.reject(gone())) : stat(...a)));
+  t.mock.method(fsp, 'readdir', async (p, ...a) => (readdirOnce && p !== dir ? ((readdirOnce = false), Promise.reject(gone())) : readdir(p, ...a)));
+  const ep = JSON.stringify({ kind: 'turn', t: 1, prov: { redacted: true } }) + '\n';
+  assert.deepEqual(await store.episodesPost('ep', ep), { status: 200, json: { ok: true } });
+  assert.equal(statOnce || readdirOnce, false);
+});
+
+test('a forget whose fence cannot be written removes nothing, and a retry finishes it', async (t) => {
+  const { dir, store } = open(t);
+  await store.journalPost(snap([row(1)], { reason: 'chunk' }), 100);
+  const failing = failOpen(t, 'fence.json.tmp');
+  await assert.rejects(store.journalForget(SID));
+  assert.deepEqual(lines(dir, 'archive.ndjson').map((l) => JSON.parse(l)), [row(1)]);
+  failing.mock.restore();
+  await store.journalForget(SID);
+  assert.deepEqual(filesIn(dir).filter((p) => p !== 'salt').map((p) => path.basename(p)), ['fence.json']);
 });
 
 test('no file name or file content holds the creature key', async (t) => {
@@ -111,16 +153,18 @@ test('no file name or file content holds the creature key', async (t) => {
     assert.ok(!p.includes(SID), p);
     assert.ok(!fs.readFileSync(path.join(dir, p)).includes(SID), p);
   }
-  assert.equal(fs.statSync(path.join(dir, 'salt')).mode & 0o777, 0o600);
 });
 
-test('the store folder and its salt are readable by their owner only', async (t) => {
+test('the store folder and its salt are readable by their owner only, also in a folder made beforehand', async (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'origin-store-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const dir = path.join(root, 'store');
-  createStore(dir);
-  assert.equal(fs.statSync(dir).mode & 0o777, 0o700);
-  assert.equal(fs.statSync(path.join(dir, 'salt')).mode & 0o777, 0o600);
+  const made = path.join(root, 'made');
+  fs.mkdirSync(made, { mode: 0o755 });
+  for (const dir of [path.join(root, 'store'), made]) {
+    createStore(dir);
+    assert.equal(fs.statSync(dir).mode & 0o777, 0o700, dir);
+    assert.equal(fs.statSync(path.join(dir, 'salt')).mode & 0o777, 0o600, dir);
+  }
 });
 
 test('a forget answers ok, also for a key the store never saw, and leaves only the fence', async (t) => {
@@ -152,11 +196,12 @@ test('a forget also fences rows only the live snapshot held', async (t) => {
   assert.equal(only(dir, 'archive.ndjson'), undefined);
 });
 
-test('a dream checkpoint with notes off still writes its snapshot after a forget', async (t) => {
+test('a dream checkpoint with notes off writes its snapshot after a forget, and nothing that grows', async (t) => {
   const { dir, store } = open(t);
   await store.journalForget(SID);
   assert.deepEqual((await store.journalPost(snap([], { reason: 'dream' }), 100)).json, { ok: true, archived: true });
-  assert.ok(only(dir, 'live.json'));
+  await store.journalPost(snap([], { reason: 'dream' }), 100);
+  assert.deepEqual(filesIn(dir).filter((p) => p !== 'salt').map((p) => path.basename(p)).sort(), ['fence.json', 'live.json']);
 });
 
 test('episode lines are kept only when redacted and whole, and a forget fences them', async (t) => {

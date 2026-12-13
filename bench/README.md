@@ -245,12 +245,15 @@ ends in `.local` (`app/v3/next.html:690`). So the server will not start unless `
 and its host name is none of those. Never open the page on the computer at a localhost address,
 either: the server refuses that Host anyway. A tailnet name with a port keeps redaction on.
 
-**Run it.** The key stays in the environment, never in a file:
+**Run it.** The key goes to the server's environment alone, never into a file or the shell's
+exported environment: read it into a plain shell variable, hand it to the one command, and unset it
+after.
 
 ```bash
-read -rs MAMMOUTH_KEY && export MAMMOUTH_KEY
-ORIGIN_URL=https://<machine>.<tailnet>.ts.net:8443 ORIGIN_PORT=8791 ORIGIN_STORE_DIR=~/growbot-origin-store \
+read -rs k
+MAMMOUTH_KEY="$k" ORIGIN_URL=https://<machine>.<tailnet>.ts.net:8443 ORIGIN_PORT=8791 ORIGIN_STORE_DIR=~/growbot-origin-store \
 WHISPER_URL=http://127.0.0.1:8178/inference MAMMOUTH_BASE=https://api.mammouth.ai/v1 node bench/origin-server.mjs
+unset k
 ```
 
 Optional: `ORIGIN_APP_DIR` (default `app/`), `ORIGIN_THIRD_PARTY_DIR` (default `bench/third-party/`,
@@ -270,7 +273,7 @@ creature again.
 dropped, in `app/` and then in the third-party folder, laid out by site path (`v3/mespeak.js`,
 `v2/en-us.json`, `vendor/mediapipe/...`, `fonts/departure-mono.woff2`; see `app/README.md` for each
 file's source and licence). Everything else is a 404: start with the folder empty and the log lists
-what the page asks for. Every answer carries `Content-Security-Policy: script-src 'self'
+what the page asks for. Every file it serves carries `Content-Security-Policy: script-src 'self'
 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob:; worker-src 'self' blob:`, which keeps the page's
 own scripts and blocks the third-party tracker it loads (`app/v3/next.html:20`), and
 `Referrer-Policy: same-origin`. Fonts, styles, fetches, the relay socket, camera and microphone are
@@ -289,7 +292,7 @@ refused); and a GET that names an Origin must name that one.
 | `GET /api/device` | `{ok: true, hasPass: true}`, and no money fields |
 | `/api/hit`, `/api/ev` | 204, nothing kept |
 | `/api/journal`, `/api/episodes` | the store, below |
-| `/api/llm?target=groq-audio` | the page's form, passed to `WHISPER_URL` with only its Content-Type; any failure is 503 `{"error":"ear_down"}` |
+| `/api/llm?target=groq-audio` | the page's form, passed to `WHISPER_URL` with only its Content-Type, and dropped when the phone gives up; any failure is 503 `{"error":"ear_down"}` |
 | `/api/llm?target=openrouter`, `/api/llm-stream?target=openrouter` | the brain, below |
 | anything else | 501 `{"error":"not_here"}`: the backup ears, models, fish voice, gallery, redeem, transfer, feedback, dream pictures |
 
@@ -304,16 +307,17 @@ named by an HMAC of it under a random salt, so the key is never written.
 - A journal post whose `redacted` is not `true` is refused (422) and nothing is written. One with no
   key is 400; a watch-link registration is a JSON 400, which ends the page's retries.
 - Every post replaces `live.json`. A `chunk` or `dream` post also appends its rows to
-  `archive.ndjson`, each exact row once, and a line to `posts.ndjson` (time, reason, rows sent and
-  appended, `redacted`, the boot header). Only then does it answer `archived: true`, which is what
-  lets the page drop those rows.
+  `archive.ndjson`, each exact row once, and, when it carried rows, a line to `posts.ndjson` (time,
+  reason, rows sent and appended, `redacted`, the boot header). Only then does it answer
+  `archived: true`, which is what lets the page drop those rows. An append cut short leaves a line
+  that does not parse; the next append starts on a fresh line, and a forget passes over it.
 - Episode lines are kept when they parse, have `t` and `kind`, and their `prov.redacted` is `true`.
   A refused episodes post is silent on the phone, so check the store and the log.
-- `DELETE /api/journal?sid=` and `DELETE /api/episodes?sid=` remove that creature's files and leave
-  `fence.json`, the later of the server's time and its newest row; rows and lines at or before it are
-  dropped from then on, so an older tab cannot write them back. A forget answers `{ok: true}`, also for
-  a key the store never saw. A dream checkpoint after a forget writes a new `live.json` (the pane's
-  "a short checkpoint when he dreams").
+- `DELETE /api/journal?sid=` and `DELETE /api/episodes?sid=` first write `fence.json`, the later of
+  the server's time and the creature's newest row, then remove its other files; rows and lines at or
+  before the fence are dropped from then on, so an older tab cannot write them back. A forget answers
+  `{ok: true}`, also for a key the store never saw. A dream checkpoint after a forget writes a new
+  `live.json` and nothing else (the pane's "a short checkpoint when he dreams").
 - One write at a time per creature, and the whole folder is capped at 500 MiB (507).
 - A backup of this folder is a copy no forget reaches.
 
@@ -322,7 +326,8 @@ Mammouth's chat completions. The map names, for each slug the page sends, the Ma
 to pass the page's reasoning effort (`effort`: `reasoning_effort`, `reasoning` as `{effort}`, or
 `drop`) and whether to keep `response_format` (`responseFormat`: `pass` or `drop`). The model name in
 the shipped map is unconfirmed until Mammouth's model list has been read; to use another model, a GPT
-model on Mammouth for example, point `ORIGIN_BRAIN_MAP` at a copy outside the repository. OpenRouter's
+model on Mammouth for example, point `ORIGIN_BRAIN_MAP` at a copy outside the repository, still keyed
+by `google/gemini-3.8-flash`, the slug the config sends. OpenRouter's
 `provider` field always goes. The request to Mammouth carries only the translated body and the key,
 so none of the page's headers leave the computer, and the call is dropped when the phone gives up.
 Replies and streams pass through as they come. An error never carries Mammouth's wording, only a
@@ -339,8 +344,9 @@ Never 400, 401, 402 or 403: the page reads those as its own gates, the credit sc
 the door. The tests run every tag through the page's own error patterns.
 
 **What it logs.** One JSON line per request: method, path (never the query, which carries the pairing
-code and the journal key), the `target` on `/api/llm`, status, Host, Origin, milliseconds, and for the
-brain Mammouth's status as `up`. No headers and no bodies.
+code and the journal key), the `target` on `/api/llm`, status, Host, Origin, milliseconds, for the
+brain Mammouth's status as `up`, and `cut: true` when the answer was cut off (the phone gave up, a
+stream broke). No headers and no bodies.
 
 ## Tests
 

@@ -37,7 +37,7 @@ export function translate(body, entry) {
   const effort = reasoning?.effort;
   if (effort && entry.effort === 'reasoning_effort') out.reasoning_effort = effort;
   if (effort && entry.effort === 'reasoning') out.reasoning = { effort };
-  if (format && entry.responseFormat === 'pass') out.response_format = format;
+  if (entry.responseFormat === 'pass') out.response_format = format;
   return out;
 }
 

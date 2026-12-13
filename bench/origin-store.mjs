@@ -22,7 +22,6 @@ import crypto from 'node:crypto';
 export const MAX_STORE = 500 * 1024 * 1024; // the whole store folder
 
 const json = (status, body) => ({ status, json: body });
-const sha = (line) => crypto.createHash('sha256').update(line).digest('hex');
 
 // Written under another name, flushed to disk, then renamed: a reader never sees half a file.
 async function writeWhole(file, text) {
@@ -37,36 +36,51 @@ async function writeWhole(file, text) {
   await fsp.rename(tmp, file);
 }
 
+// An append cut short (a power cut, a full disk) leaves a last line with no newline: the next
+// append starts on a line of its own rather than joining it.
 async function appendSynced(file, text) {
-  const fh = await fsp.open(file, 'a');
+  const fh = await fsp.open(file, 'a+');
   try {
-    await fh.writeFile(text);
+    const { size } = await fh.stat();
+    const { buffer } = size ? await fh.read(Buffer.alloc(1), 0, 1, size - 1) : { buffer: Buffer.from('\n') };
+    await fh.writeFile((buffer[0] === 10 ? '' : '\n') + text);
     await fh.sync();
   } finally {
     await fh.close();
   }
 }
 
-async function readOr(file, fallback) {
-  try {
-    return await fsp.readFile(file, 'utf8');
-  } catch (err) {
+// The fallback when the file is not there; any other failure stands.
+const unlessGone = (promise, fallback) =>
+  promise.catch((err) => {
     if (err.code === 'ENOENT') return fallback;
     throw err;
-  }
-}
+  });
+const readOr = (file, fallback) => unlessGone(fsp.readFile(file, 'utf8'), fallback);
 
+// Lines that do not parse (a torn last line) are left out.
+const parsedLines = (text) =>
+  text.split('\n').flatMap((line) => {
+    try {
+      return [JSON.parse(line)];
+    } catch {
+      return [];
+    }
+  });
+
+// Other creatures' writes go on while this counts: a file renamed or removed meanwhile takes no room.
 async function folderBytes(dir) {
   let total = 0;
-  for (const entry of await fsp.readdir(dir, { withFileTypes: true })) {
+  for (const entry of await unlessGone(fsp.readdir(dir, { withFileTypes: true }), [])) {
     const p = path.join(dir, entry.name);
-    total += entry.isDirectory() ? await folderBytes(p) : (await fsp.stat(p)).size;
+    total += entry.isDirectory() ? await folderBytes(p) : (await unlessGone(fsp.stat(p), { size: 0 })).size;
   }
   return total;
 }
 
 export function createStore(dir, { maxStore = MAX_STORE } = {}) {
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  fs.mkdirSync(dir, { recursive: true });
+  fs.chmodSync(dir, 0o700); // also a folder made beforehand
   const saltFile = path.join(dir, 'salt');
   if (!fs.existsSync(saltFile)) fs.writeFileSync(saltFile, crypto.randomBytes(32), { mode: 0o600 });
   const salt = fs.readFileSync(saltFile);
@@ -79,16 +93,6 @@ export function createStore(dir, { maxStore = MAX_STORE } = {}) {
     const run = (queues.get(key) || Promise.resolve()).then(work);
     queues.set(key, run.catch(() => {}));
     return run;
-  }
-
-  // The hashes of each archive's lines, read from the file on first use.
-  const seen = new Map();
-  async function archiveHashes(h) {
-    if (!seen.has(h)) {
-      const text = await readOr(path.join(h, 'archive.ndjson'), '');
-      seen.set(h, new Set(text.split('\n').filter(Boolean).map(sha)));
-    }
-    return seen.get(h);
   }
 
   async function fence(h) {
@@ -107,7 +111,7 @@ export function createStore(dir, { maxStore = MAX_STORE } = {}) {
     return inTurn(h, async () => {
       if (await full(bytes)) return json(507, { ok: false, error: 'store_full' });
       const after = await fence(h);
-      const sent = Array.isArray(body.log) ? body.log : [];
+      const sent = body.log;
       const rows = sent.filter((r) => r && +r.t > after);
       // Every row it carried was erased by a forget: keep nothing of it.
       if (sent.length && !rows.length) return json(200, { ok: true });
@@ -117,12 +121,14 @@ export function createStore(dir, { maxStore = MAX_STORE } = {}) {
       if (body.reason !== 'chunk' && body.reason !== 'dream') return json(200, { ok: true });
 
       // An archived row never changes, so a row the archive holds is the exact same line.
-      const hashes = await archiveHashes(h);
-      const fresh = rows.map((row) => JSON.stringify(row)).filter((line) => !hashes.has(sha(line)));
+      const held = new Set((await readOr(path.join(h, 'archive.ndjson'), '')).split('\n'));
+      const fresh = rows.map((row) => JSON.stringify(row)).filter((line) => !held.has(line));
       if (fresh.length) await appendSynced(path.join(h, 'archive.ndjson'), fresh.join('\n') + '\n');
-      fresh.forEach((line) => hashes.add(sha(line)));
-      const post = { t: Date.now(), reason: body.reason, sent: sent.length, appended: fresh.length, redacted: head.redacted, boot: head.boot };
-      await appendSynced(path.join(h, 'posts.ndjson'), JSON.stringify(post) + '\n');
+      // A checkpoint with no rows (notes off after a forget) leaves only its snapshot.
+      if (sent.length) {
+        const post = { t: Date.now(), reason: body.reason, sent: sent.length, appended: fresh.length, redacted: head.redacted, boot: head.boot };
+        await appendSynced(path.join(h, 'posts.ndjson'), JSON.stringify(post) + '\n');
+      }
       // Only now: the page moves its cursor on this, and rows behind the cursor leave the phone.
       return json(200, { ok: true, archived: true });
     });
@@ -135,14 +141,8 @@ export function createStore(dir, { maxStore = MAX_STORE } = {}) {
       if (await full(Buffer.byteLength(text))) return json(507, { ok: false, error: 'store_full' });
       const after = await fence(h);
       const kept = [];
-      for (const raw of text.split('\n')) {
-        let line;
-        try {
-          line = JSON.parse(raw);
-        } catch {
-          continue;
-        }
-        if (!(line?.t > after && line.kind && line.prov?.redacted === true)) continue;
+      for (const line of parsedLines(text)) {
+        if (!(line.t > after && line.kind && line.prov?.redacted === true)) continue;
         const { sid: key, ...rest } = line; // the key is never written
         kept.push(JSON.stringify(rest));
       }
@@ -155,18 +155,20 @@ export function createStore(dir, { maxStore = MAX_STORE } = {}) {
   }
 
   // A forget: everything of that creature goes, and a fence stays so an older tab cannot write
-  // erased rows back. Answered ok for a key the store never saw, since nothing of it is left.
+  // erased rows back. The fence is written first, so a forget stopped partway leaves the fence.
+  // Answered ok for a key the store never saw, since nothing of it is left.
   async function forget(lane, sid) {
     const h = folder(lane, sid);
     return inTurn(h, async () => {
-      const rows = [...(await readOr(path.join(h, 'archive.ndjson'), '')).split('\n'), ...(await readOr(path.join(h, 'lines.ndjson'), '')).split('\n')]
-        .filter(Boolean)
-        .map((line) => JSON.parse(line));
-      rows.push(...JSON.parse(await readOr(path.join(h, 'live.json'), '{"log":[]}')).log);
-      const newest = rows.reduce((max, r) => Math.max(max, +r?.t || 0), 0);
-      await fsp.rm(h, { recursive: true, force: true });
+      const rows = [
+        ...parsedLines(await readOr(path.join(h, 'archive.ndjson'), '')),
+        ...parsedLines(await readOr(path.join(h, 'lines.ndjson'), '')),
+        ...JSON.parse(await readOr(path.join(h, 'live.json'), '{"log":[]}')).log,
+      ];
+      const newest = rows.reduce((max, r) => Math.max(max, r.t), 0);
       await fsp.mkdir(h, { recursive: true });
       await writeWhole(path.join(h, 'fence.json'), JSON.stringify({ t: Math.max(Date.now(), newest) }));
+      for (const name of await fsp.readdir(h)) if (name !== 'fence.json') await fsp.rm(path.join(h, name));
       return json(200, { ok: true });
     });
   }

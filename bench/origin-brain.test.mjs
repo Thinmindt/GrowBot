@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { TAGS, errorFor, translate, callBrain } from './origin-brain.mjs';
+import { CONFIG_SLUG } from './origin-server.mjs';
 
 const PAGE = fs.readFileSync(fileURLToPath(new URL('../app/v3/next.html', import.meta.url)), 'utf8');
 const MAP = JSON.parse(fs.readFileSync(fileURLToPath(new URL('./origin-brain-map.json', import.meta.url)), 'utf8'));
@@ -37,12 +38,14 @@ test('the body loses its provider pin and gets the map entry\'s model and reason
   assert.equal('response_format' in nested, false);
   const dropped = translate(pageBody(), { ...ENTRY, effort: 'drop' });
   assert.equal('reasoning' in dropped || 'reasoning_effort' in dropped, false);
-  const off = translate(pageBody({ reasoning: { enabled: false } }), ENTRY);
-  assert.equal('reasoning' in off || 'reasoning_effort' in off, false);
+  for (const effort of ['reasoning_effort', 'reasoning']) {
+    const off = translate(pageBody({ reasoning: { enabled: false } }), { ...ENTRY, effort });
+    assert.equal('reasoning' in off || 'reasoning_effort' in off, false, effort);
+  }
 });
 
-test('the shipped map knows the config slug', () => {
-  assert.ok(MAP['google/gemini-3.8-flash'].model);
+test('the shipped map knows the slug the config sends', () => {
+  assert.ok(MAP[CONFIG_SLUG].model);
 });
 
 // The page's own patterns, each read from the line that holds it, so a change to the page fails here.
@@ -60,9 +63,11 @@ const PATTERNS = [
 
 test('no error the adapter gives matches a page pattern it is not meant to', () => {
   for (const re of PATTERNS) assert.ok(PAGE.includes(re.source), 'the page no longer holds ' + re);
-  for (const upstream of [400, 401, 402, 403, 404, 408, 409, 422, 429, 500, 502, 503, 504]) {
-    const { status, tag } = errorFor(upstream);
-    assert.ok(TAGS.includes(tag));
+  const upstreams = [400, 401, 402, 403, 404, 408, 409, 422, 429, 500, 502, 503, 504];
+  // Every answer the adapter gives: one per upstream status, and its own setup fault.
+  const answers = [...upstreams.map((s) => [s, errorFor(s)]), ['setup', { status: 500, tag: 'brain_setup' }]];
+  assert.deepEqual(new Set(answers.map(([, a]) => a.tag)), new Set(TAGS));
+  for (const [upstream, { status, tag }] of answers) {
     assert.ok([500, 502, 429].includes(status), `${upstream} -> ${status}`);
     // What the page builds from it: "HTTP <status> <tag>" (next.html:7800), and the raw body (:7890).
     const message = `HTTP ${status} ${tag}`;
@@ -76,7 +81,6 @@ test('no error the adapter gives matches a page pattern it is not meant to', () 
   assert.deepEqual([400, 404, 422].map((s) => errorFor(s).status), [502, 502, 502]); // a refused shape: the picture retry
   assert.deepEqual(errorFor(429), { status: 429, tag: 'brain_busy' }); // eases off, and the stream lane does not retry
   assert.deepEqual([401, 403, 500, 503].map((s) => errorFor(s).status), [500, 500, 500, 500]);
-  for (const tag of TAGS) assert.match(tag, /^[a-z_]{1,40}$/);
 });
 
 // A stand-in for Mammouth, and a server that hands every request to callBrain.
