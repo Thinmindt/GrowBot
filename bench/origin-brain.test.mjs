@@ -283,7 +283,7 @@ function assertPageReads({ date, buffered, stream }) {
   assert.ok(frames.some((f) => typeof f.choices?.[0]?.delta?.content === 'string' && f.choices[0].delta.content));
 }
 
-test('the recorded OpenRouter answers still carry what the page reads', { skip: !fs.existsSync(CAPTURE) && 'no capture yet: run bench/openrouter-capture.mjs' }, () => {
+test('the recorded OpenRouter answers still carry what the page reads', { skip: !fs.existsSync(CAPTURE) && 'no capture yet: see "The contract" in bench/README.md' }, () => {
   assertPageReads(JSON.parse(fs.readFileSync(CAPTURE, 'utf8')));
 });
 

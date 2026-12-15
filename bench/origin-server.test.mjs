@@ -50,7 +50,7 @@ test('run from the command line, it refuses a localhost origin or no OPENROUTER_
   t.after(() => noKey.kill());
   let said = '';
   noKey.stderr.on('data', (c) => (said += c));
-  const [noKeyCode] = await once(noKey, 'exit');
+  const [noKeyCode] = await once(noKey, 'close'); // 'close', not 'exit': stderr may still be unread at exit
   assert.deepEqual([noKeyCode, said], [1, 'not starting: OPENROUTER_API_KEY is not set\n']);
 
   const child = spawn(process.execPath, [SERVER], { env: { ...env, ORIGIN_URL: ORIGIN } });
