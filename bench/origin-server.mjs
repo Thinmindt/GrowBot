@@ -222,13 +222,13 @@ async function api(req, res, url, opts, note) {
   }
   if ((p === '/api/llm' || p === '/api/llm-stream') && target === 'openrouter') {
     const raw = (await readBody(req, CAPS.brain)).toString('utf8');
-    return callBrain(res, raw, { stream: p === '/api/llm-stream', map: opts.brainMap, base: opts.mammouthBase, key: opts.mammouthKey, note });
+    return callBrain(res, raw, { stream: p === '/api/llm-stream', map: opts.brainMap, base: opts.brainBase, key: opts.brainKey, note });
   }
   // The backup ears, fish voice, gallery, redeem, transfer, feedback, models and the rest: not here.
   return sendJson(res, 501, { error: 'not_here' });
 }
 
-export function createOriginServer({ originUrl, appDir, thirdPartyDir, store, brainMap, mammouthBase, mammouthKey, whisperUrl }) {
+export function createOriginServer({ originUrl, appDir, thirdPartyDir, store, brainMap, brainBase, brainKey, whisperUrl }) {
   const u = new URL(originUrl);
   const opts = {
     host: u.host,
@@ -237,8 +237,8 @@ export function createOriginServer({ originUrl, appDir, thirdPartyDir, store, br
     thirdPartyDir: path.resolve(thirdPartyDir),
     store,
     brainMap,
-    mammouthBase,
-    mammouthKey,
+    brainBase,
+    brainKey,
     whisperUrl,
     startedAt: Date.now(),
   };
@@ -293,8 +293,8 @@ if (path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
     thirdPartyDir: env.ORIGIN_THIRD_PARTY_DIR || path.join(__dirname, 'third-party'),
     store: createStore(env.ORIGIN_STORE_DIR),
     brainMap: JSON.parse(fs.readFileSync(env.ORIGIN_BRAIN_MAP || path.join(__dirname, 'origin-brain-map.json'), 'utf8')),
-    mammouthBase: env.MAMMOUTH_BASE,
-    mammouthKey: env.MAMMOUTH_KEY,
+    brainBase: env.MAMMOUTH_BASE,
+    brainKey: env.MAMMOUTH_KEY,
     whisperUrl: env.WHISPER_URL,
   });
   server.listen(Number(env.ORIGIN_PORT), '127.0.0.1', () => {

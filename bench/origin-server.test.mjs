@@ -281,7 +281,7 @@ test('a stream the phone gives up on still leaves its log line', async (t) => {
     mm.close();
   });
   const brainMap = { [CONFIG_SLUG]: { model: 'm', effort: 'drop', responseFormat: 'drop' } };
-  const { port } = await start(t, { brainMap, mammouthBase: `http://127.0.0.1:${mm.address().port}/v1`, mammouthKey: 'k' });
+  const { port } = await start(t, { brainMap, brainBase: `http://127.0.0.1:${mm.address().port}/v1`, brainKey: 'k' });
   abandon(port, '/api/llm-stream?target=openrouter', JSON.stringify({ model: CONFIG_SLUG, messages: [] }), new Promise(() => {}));
   const logged = () => console.log.mock.calls.map((c) => JSON.parse(c.arguments[0]));
   assert.ok(await until(() => logged().length));
@@ -297,7 +297,7 @@ test('the brain lanes reach Mammouth through the adapter', async (t) => {
   await new Promise((r) => mm.listen(0, '127.0.0.1', r));
   t.after(() => mm.close());
   const brainMap = { [CONFIG_SLUG]: { model: 'm', effort: 'drop', responseFormat: 'drop' } };
-  const { port } = await start(t, { brainMap, mammouthBase: `http://127.0.0.1:${mm.address().port}/v1`, mammouthKey: 'k' });
+  const { port } = await start(t, { brainMap, brainBase: `http://127.0.0.1:${mm.address().port}/v1`, brainKey: 'k' });
   for (const p of ['/api/llm?target=openrouter', '/api/llm-stream?target=openrouter']) {
     const res = await request(port, write('POST', p, JSON.stringify({ model: CONFIG_SLUG, messages: [] }), { 'content-type': 'application/json' }));
     assert.deepEqual([res.status, res.text], [200, '{"choices":[{"message":{"content":"ok"}}]}'], p);
