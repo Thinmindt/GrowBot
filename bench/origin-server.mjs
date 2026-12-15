@@ -6,14 +6,14 @@
  * page, journal and brain run on this computer instead of growbot.dev. It listens on 127.0.0.1
  * only and sits behind `tailscale serve` on its own HTTPS port (never Funnel). It answers the
  * page's /api calls: fixed answers for config and device, the journal and episodes store
- * (origin-store.mjs), the brain's text lanes through Mammouth (origin-brain.mjs) and hearing
+ * (origin-store.mjs), the brain's text lanes through OpenRouter (origin-brain.mjs) and hearing
  * through a local whisper server. Everything else under /api answers 501. See bench/README.md,
  * "The creature origin".
  *
  * Usage:
  *   ORIGIN_URL=https://<machine>.<tailnet>.ts.net:8443 ORIGIN_PORT=8791 ORIGIN_STORE_DIR=~/growbot-origin-store \
- *   WHISPER_URL=http://127.0.0.1:8178/inference MAMMOUTH_BASE=https://api.mammouth.ai/v1 node bench/origin-server.mjs
- *   with MAMMOUTH_KEY in the environment. Optional: ORIGIN_APP_DIR (default app/),
+ *   WHISPER_URL=http://127.0.0.1:8178/inference node bench/origin-server.mjs
+ *   with OPENROUTER_API_KEY in the environment. Optional: ORIGIN_APP_DIR (default app/),
  *   ORIGIN_THIRD_PARTY_DIR (default bench/third-party), ORIGIN_BRAIN_MAP (default bench/origin-brain-map.json).
  */
 
@@ -25,7 +25,7 @@ import crypto from 'node:crypto';
 import { pipeline } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { createStore } from './origin-store.mjs';
-import { callBrain } from './origin-brain.mjs';
+import { callBrain, OPENROUTER_BASE } from './origin-brain.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -282,7 +282,9 @@ export function createOriginServer({ originUrl, appDir, thirdPartyDir, store, br
 
 if (path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const env = process.env;
-  const refusal = originRefusal(env.ORIGIN_URL);
+  const brainKey = env.OPENROUTER_API_KEY;
+  // Without the key it would start as usual and answer every brain call 500 brain_setup.
+  const refusal = originRefusal(env.ORIGIN_URL) || (brainKey ? null : 'OPENROUTER_API_KEY is not set');
   if (refusal) {
     console.error('not starting: ' + refusal);
     process.exit(1);
@@ -293,8 +295,8 @@ if (path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
     thirdPartyDir: env.ORIGIN_THIRD_PARTY_DIR || path.join(__dirname, 'third-party'),
     store: createStore(env.ORIGIN_STORE_DIR),
     brainMap: JSON.parse(fs.readFileSync(env.ORIGIN_BRAIN_MAP || path.join(__dirname, 'origin-brain-map.json'), 'utf8')),
-    brainBase: env.MAMMOUTH_BASE,
-    brainKey: env.MAMMOUTH_KEY,
+    brainBase: OPENROUTER_BASE,
+    brainKey,
     whisperUrl: env.WHISPER_URL,
   });
   server.listen(Number(env.ORIGIN_PORT), '127.0.0.1', () => {

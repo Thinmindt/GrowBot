@@ -1,18 +1,25 @@
 /**
- * The creature origin's brain adapter: the page's OpenRouter-style brain calls, sent to Mammouth.
+ * The creature origin's brain adapter: the page's brain calls, sent to OpenRouter on the operator's
+ * own key.
  *
  * The page posts `{model, max_tokens, messages, reasoning, response_format, provider?, stream?}`
- * to /api/llm?target=openrouter (buffered) or /api/llm-stream?target=openrouter (a stream). The
- * map (bench/origin-brain-map.json, or ORIGIN_BRAIN_MAP) names, for each slug the page sends, the
- * Mammouth model and what to do with `reasoning` and `response_format`. The upstream request is
- * built from nothing but the translated body and the key, so none of the page's headers (its
- * device token, a person's own key, cookies) leave the computer.
+ * to /api/llm?target=openrouter (buffered) or /api/llm-stream?target=openrouter (a stream). Only
+ * slugs on the list (bench/origin-brain-map.json, or ORIGIN_BRAIN_MAP) are sent, and only those
+ * body keys, as the page wrote them, except `provider`: no-training and zero-retention routing are
+ * set on top of whatever the page asked for. The upstream request carries that body and the key
+ * alone, so none of the page's headers (its device token, a person's own key, cookies) leave the
+ * computer.
  *
  * An error answers `{"error":"<tag>"}` with a tag from TAGS and a status the page handles as
- * intended (ERRORS, below); Mammouth's own wording never reaches the page.
+ * intended (errorFor, below); OpenRouter's own wording never reaches the page.
  */
 
 import { Readable } from 'node:stream';
+
+// In code, not the environment, so the key can only ever go here. Tests pass their own base.
+export const OPENROUTER_BASE = 'https://openrouter.ai/api/v1';
+
+export const BODY_KEYS = ['model', 'max_tokens', 'messages', 'reasoning', 'response_format', 'provider', 'stream'];
 
 // Upstream status -> what the page is told. The page's reading of each status:
 //   500: "brain error" for 10 s, and the stream lane falls back to the buffered lane once.
@@ -28,16 +35,11 @@ export function errorFor(upstreamStatus) {
   return { status: 500, tag: 'brain_down' };
 }
 
-// The page's body, in the shape the map entry says Mammouth takes. `provider` is OpenRouter's
-// routing and always goes. `reasoning: {effort}` becomes `reasoning_effort` or `reasoning`, or
-// goes; `reasoning: {enabled: false}` has no effort to pass and goes.
-export function translate(body, entry) {
-  const { provider, reasoning, response_format: format, ...rest } = body;
-  const out = { ...rest, model: entry.model };
-  const effort = reasoning?.effort;
-  if (effort && entry.effort === 'reasoning_effort') out.reasoning_effort = effort;
-  if (effort && entry.effort === 'reasoning') out.reasoning = { effort };
-  if (entry.responseFormat === 'pass') out.response_format = format;
+// The listed keys, as the page sent them (a key it left out is undefined and JSON drops it), with
+// the page's provider routing kept and the two privacy fields forced over it.
+export function upstreamBody(body) {
+  const out = Object.fromEntries(BODY_KEYS.map((k) => [k, body[k]]));
+  out.provider = { ...body.provider, data_collection: 'deny', zdr: true };
   return out;
 }
 
@@ -54,10 +56,12 @@ export async function callBrain(res, raw, { stream, map, base, key, note }) {
   } catch {
     return answer(res, 500, 'brain_setup');
   }
-  const entry = map[body.model];
-  if (!entry || !key) return answer(res, 500, 'brain_setup');
+  const provider = body.provider ?? {};
+  if (!Object.hasOwn(map, body.model) || !key || typeof provider !== 'object' || Array.isArray(provider)) {
+    return answer(res, 500, 'brain_setup');
+  }
 
-  // When the phone gives up, so does the call to Mammouth.
+  // When the phone gives up, so does the call to OpenRouter.
   const ctl = new AbortController();
   res.on('close', () => ctl.abort());
   let up;
@@ -65,7 +69,7 @@ export async function callBrain(res, raw, { stream, map, base, key, note }) {
     up = await fetch(base + '/chat/completions', {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key },
-      body: JSON.stringify(translate(body, entry)),
+      body: JSON.stringify(upstreamBody(body)),
       signal: ctl.signal,
     });
   } catch {
