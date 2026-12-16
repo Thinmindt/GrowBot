@@ -35,13 +35,17 @@ export function errorFor(upstreamStatus) {
   return { status: 500, tag: 'brain_down' };
 }
 
+// No training on what is sent, and only providers that keep none of it. Forced on every call to
+// OpenRouter: the brain's, the ear's and the dream pictures'.
+export const PRIVACY = { data_collection: 'deny', zdr: true };
+
 // The listed keys, as the page sent them (a key it left out is undefined and JSON drops it), with
 // the page's provider routing kept and the two privacy fields forced over it. A list entry's
 // `effort` goes up in place of the page's reasoning off, which some models refuse.
 export function upstreamBody(body, entry) {
   const out = Object.fromEntries(BODY_KEYS.map((k) => [k, body[k]]));
   if (entry?.effort && body.reasoning?.enabled === false) out.reasoning = { effort: entry.effort };
-  out.provider = { ...body.provider, data_collection: 'deny', zdr: true };
+  out.provider = { ...body.provider, ...PRIVACY };
   return out;
 }
 

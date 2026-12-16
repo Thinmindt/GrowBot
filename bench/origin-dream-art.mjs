@@ -9,6 +9,8 @@
  * the server restarts. See bench/README.md, "Dream pictures".
  */
 
+import { PRIVACY } from './origin-brain.mjs';
+
 export const DEFAULT_PAINTER_MODEL = 'google/gemini-3.1-flash-image';
 
 // The page's shapes (app/v3/dream-stage.js, DREAM_ART_ASPECTS), which the Images API takes as they
@@ -93,7 +95,7 @@ export function promptFor({ panels, scene }) {
 // The Images API request: the bytes inline, never a stored copy behind a link, and the same
 // no-training, zero-retention routing as the brain.
 export function imagesBody(model, prompt, aspect) {
-  return { model, prompt, aspect_ratio: aspect, n: 1, response_format: 'b64_json', provider: { data_collection: 'deny', zdr: true } };
+  return { model, prompt, aspect_ratio: aspect, n: 1, response_format: 'b64_json', provider: PRIVACY };
 }
 
 // Where the picture is read in the Images API's answer, and its cost when there is one. It throws on
