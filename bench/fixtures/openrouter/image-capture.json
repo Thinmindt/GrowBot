@@ -1,0 +1,41 @@
+{
+  "date": "2026-12-16",
+  "model": "google/gemini-3.1-flash-image",
+  "aspect": "21:9",
+  "status": 200,
+  "ms": 11596,
+  "provider": "Google",
+  "generation": "gen-img-1797427317-WsuYnwm9PzwRFEkRaXk2",
+  "answer": {
+    "created": 0,
+    "data": [
+      {
+        "b64_json": "iVBORw0KGgoAAAANSUhEUgAABjAAAAKgCAIAAAC6LKP5AAAAiXpUWHRSYXcgcHJv",
+        "media_type": "image/png",
+        "b64_length": 1958912
+      }
+    ],
+    "usage": {
+      "prompt_tokens": 56,
+      "completion_tokens": 1120,
+      "total_tokens": 1176,
+      "cost": 0.067228,
+      "is_byok": false,
+      "prompt_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 0,
+        "audio_tokens": 0,
+        "video_tokens": 0
+      },
+      "cost_details": {
+        "upstream_inference_cost": 0.067228,
+        "upstream_inference_prompt_cost": 0.000028,
+        "upstream_inference_completions_cost": 0.0672
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 0,
+        "image_tokens": 1120
+      }
+    }
+  }
+}
