@@ -409,12 +409,7 @@ the door. The tests run every tag through the page's own error patterns.
 
 **The ear and picture memory.** The page names sounds with `google/gemini-3.7-flash`, sending the clip
 as an `input_audio` part, and that slug is on the list, so the call goes up as sent. This is not whisper:
-it names the clips the page's speech judge refuses and hums or tunes, on the operator's key like the brain.
-
-**No free brain.** growbot.dev's free brain thinks on `:free` slugs, which are not on the list, so a
-free-brain pick answers 500 `brain_setup`; the origin never sends the credit wall that switches a
-creature to it, and every call is on the operator's key. The page's rules that skip the free brain
-(sound names, dream pictures) apply here only to that failing pick. A refused call
+it names the clips the page's speech judge refuses and hums or tunes, on the operator's key like the brain. A refused call
 that carries a clip (a slug not on the list, or `brain_refused`) is a plain-text 503 instead of the
 table's JSON: the page reads a JSON error as an empty name and stays deaf with no sign, while a body
 that is not JSON counts as a strike and logs a `listen` row with `skip: "err"` (`app/v3/next.html:8729`,
@@ -424,6 +419,11 @@ that is not JSON counts as a strike and logs a `listen` row with `skip: "err"` (
 answer 500 `brain_setup` and the page calls picture memory unavailable. Opening the page with
 `?vmcompare=same` keeps compares on the waking model instead (`app/v3/visual-memory.js:393-394`); the
 page reads it from the address on every compare, so it stays in the bookmark.
+
+**No free brain.** growbot.dev's free brain thinks on `:free` slugs, which are not on the list, so a
+free-brain pick answers 500 `brain_setup`; the origin never sends the credit wall that switches a
+creature to it, and every call is on the operator's key. The page's rules that skip the free brain
+(sound names, dream pictures) apply here only to that failing pick.
 
 **The contract.** One run of the capture records a buffered and a streamed answer from OpenRouter,
 sent as the origin sends a spoken turn, and the ear's answer to one second of a tone, each with its
