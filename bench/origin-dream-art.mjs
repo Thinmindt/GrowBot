@@ -96,11 +96,12 @@ export function imagesBody(model, prompt, aspect) {
   return { model, prompt, aspect_ratio: aspect, n: 1, response_format: 'b64_json', provider: { data_collection: 'deny', zdr: true } };
 }
 
-// Where the picture is read in the Images API's answer, and its cost when there is one. An answer
-// with a `url` in place of the bytes is refused: fetching it would mean a second host.
+// Where the picture is read in the Images API's answer, and its cost when there is one. It throws on
+// an answer with no picture in it, an error answer included. An answer with a `url` in place of the
+// bytes is refused: fetching it would mean a second host.
 export function readPicture(answer) {
   const item = answer.data[0];
-  if (typeof item.b64_json !== 'string' || !/^image\//.test(item.media_type)) return null;
+  if (typeof item.b64_json !== 'string' || !/^image\//.test(item.media_type)) throw new Error('no picture where the route reads it');
   return { mime: item.media_type, b64: item.b64_json, cost: answer.usage?.cost };
 }
 
@@ -139,9 +140,7 @@ export async function dreamArt(res, raw, headers, { painter, guard, base, key, n
     const up = await requestPicture({ base, key, model: chosen.model, prompt: promptFor(ask.script), aspect: ask.aspectRatio, signal: ctl.signal });
     note.up = up.status;
     if (up.status === 402) guard.hold('OpenRouter says the credits are gone');
-    // An error answer has no picture in it, so it ends as a miss with the rest.
-    const picture = readPicture(await up.json());
-    if (!picture) return answer(res, 502, { error: 'art_down' });
+    const picture = readPicture(await up.json()); // an answer with no picture ends as a miss with the rest
     note.cost = picture.cost;
     return answer(res, 200, { dataUrl: `data:${picture.mime};base64,${picture.b64}`, model: chosen.model, usage: { cost: picture.cost } });
   } catch {
