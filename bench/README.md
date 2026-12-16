@@ -455,7 +455,7 @@ the same key as the brain. The dream's words go to OpenRouter and the provider i
 the log. Nothing is stored.
 
 **The painter.** `DREAM_ART_PAINTER` names an OpenRouter image model; unset, it is Nano Banana 2,
-`google/gemini-3.1-flash-image`, about 7 cents a picture at OpenRouter's listed price (untried here);
+`google/gemini-3.1-flash-image`, about 7 cents a picture ($0.067 on the recorded call);
 `off` turns pictures off. It is read on every call, by the route and by the config's `da`, so `off` and
 `da: 0` always agree; a page that already had pictures loads its dream stage once more, and from the
 next load is told the dream the old way. The server
