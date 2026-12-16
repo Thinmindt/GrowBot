@@ -1,0 +1,150 @@
+/**
+ * The creature origin's dream pictures: a stand-in for growbot.dev's /api/dream-art, painting on
+ * OpenRouter's Images API with the operator's own key.
+ *
+ * The page asks for one picture per staged dream (app/v3/dream-stage.js, DreamHooks._paint) and
+ * reads back a data URL. The prompt is built here from the dream's sentences and scene words, which
+ * go to OpenRouter and the provider it routes to, never to the log. A runaway guard sits in front of
+ * every call: one at a time, a gap between calls, and an hourly fuse that holds pictures off until
+ * the server restarts. See bench/README.md, "Dream pictures".
+ */
+
+export const DEFAULT_PAINTER_MODEL = 'google/gemini-3.1-flash-image';
+
+// The page's shapes (app/v3/dream-stage.js, DREAM_ART_ASPECTS), which the Images API takes as they are.
+export const ASPECTS = ['21:9', '16:9', '3:2', '4:3', '1:1', '3:4', '2:3', '9:16'];
+
+// What the page's _paint sends and reads, as this route takes it. A test cuts _paint out of the page
+// and compares these with it as exact sets. Of the headers, the content type and the device token
+// are not read, and `x-openrouter-key` (a person's own key, sent with `imageModel`) is answered 501
+// `no_own_key` without being read. Of the request, `panorama` is not read.
+export const PAGE_CONTRACT = {
+  headers: ['content-type', 'x-pb-device', 'x-openrouter-key'],
+  request: ['part', 'panorama', 'imageModel', 'aspectRatio', 'script.panels.narration', 'script.scene'],
+  answer: ['dataUrl', 'model', 'usage.cost', 'error'],
+};
+
+export const GAP_MS = 90 * 1000;
+export const FUSE_PER_HOUR = 10;
+const HOUR = 60 * 60 * 1000;
+const PAINT_MS = 25 * 1000; // the page gives up at 30 s
+
+// The painter for this call: unset is the default model, `off` is no pictures, anything else names
+// another OpenRouter image model. Read on every call, so the route and the config's `da` agree.
+export function painterFromEnv(env) {
+  const named = env.DREAM_ART_PAINTER || DEFAULT_PAINTER_MODEL;
+  return named === 'off' ? null : { model: named };
+}
+
+// Counts calls sent, not pictures delivered: a call the phone gave up on can still be billed.
+export function createArtGuard(now = Date.now) {
+  let busy = false;
+  let held = false;
+  const starts = [];
+  return {
+    // A refusal, or null with the call counted as started.
+    take() {
+      if (held) return { status: 503, tag: 'art_hold' };
+      if (busy) return { status: 429, tag: 'art_busy' };
+      const t = now();
+      if (t - starts.at(-1) < GAP_MS) return { status: 429, tag: 'art_soon' }; // before the first call, NaN: never too soon
+      busy = true;
+      starts.push(t);
+      while (t - starts[0] >= HOUR) starts.shift();
+      if (starts.length >= FUSE_PER_HOUR) this.hold(`${FUSE_PER_HOUR} calls in an hour`);
+      return null;
+    },
+    done() {
+      busy = false;
+    },
+    // Latches on purpose: a runaway is a bug, and a bug wants a person.
+    hold(why) {
+      console.error(`dream pictures held until restart: ${why}`);
+      held = true;
+    },
+  };
+}
+
+// The page's house request: one to six sentences and up to four scene words.
+export function validAsk(ask) {
+  const panels = ask?.script?.panels;
+  const scene = ask?.script?.scene;
+  return (
+    ask?.part === 'image' &&
+    ASPECTS.includes(ask.aspectRatio) &&
+    Array.isArray(panels) &&
+    panels.length >= 1 &&
+    panels.length <= 6 &&
+    panels.every((p) => typeof p.narration === 'string') &&
+    Array.isArray(scene) &&
+    scene.length <= 4
+  );
+}
+
+export function promptFor({ panels, scene }) {
+  const parts = panels.map((p, i) => `(${i + 1}) ${p.narration}`).join(' ');
+  const setting = scene.length ? ` Setting: ${scene.join(', ')}.` : '';
+  return `A soft, dreamlike painting of one wide scene, read left to right in ${panels.length} part${panels.length > 1 ? 's' : ''}: ${parts}${setting} No words or letters.`;
+}
+
+// The Images API request: the bytes inline, never a stored copy behind a link, and the same
+// no-training, zero-retention routing as the brain.
+export function imagesBody(model, prompt, aspect) {
+  return { model, prompt, aspect_ratio: aspect, n: 1, response_format: 'b64_json', provider: { data_collection: 'deny', zdr: true } };
+}
+
+// Where the picture is read in the Images API's answer, and its cost when there is one. An answer
+// with a `url` in place of the bytes is refused: fetching it would mean a second host.
+export function readPicture(answer) {
+  const item = answer.data[0];
+  if (typeof item.b64_json !== 'string' || !/^image\//.test(item.media_type)) return null;
+  return { mime: item.media_type, b64: item.b64_json, cost: answer.usage?.cost };
+}
+
+export function requestPicture({ base, key, model, prompt, aspect, signal }) {
+  return fetch(base + '/images', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key },
+    body: JSON.stringify(imagesBody(model, prompt, aspect)),
+    signal,
+  });
+}
+
+function answer(res, status, body) {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(JSON.stringify(body));
+}
+
+// Handles one POST /api/dream-art. Every error is a bare tag the page records as it is; OpenRouter's
+// wording never reaches it, since it can echo the prompt. `note` collects the log line's additions:
+// the model, the shape, the number of sentences, OpenRouter's status and the cost, never a word.
+export async function dreamArt(res, raw, headers, { painter, guard, base, key, note }) {
+  if (headers['x-openrouter-key'] !== undefined) return answer(res, 501, { error: 'no_own_key' });
+  const ask = JSON.parse(raw);
+  if (!validAsk(ask)) return answer(res, 400, { error: 'bad_request' });
+  const chosen = painter();
+  if (!chosen) return answer(res, 503, { error: 'art_off' });
+  Object.assign(note, { art: chosen.model, aspect: ask.aspectRatio, panels: ask.script.panels.length });
+  const refused = guard.take();
+  if (refused) return answer(res, refused.status, { error: refused.tag });
+
+  // Dropped when the phone gives up, and at 25 s whatever happens.
+  const ctl = new AbortController();
+  res.on('close', () => ctl.abort());
+  const timer = setTimeout(() => ctl.abort(), PAINT_MS);
+  try {
+    const up = await requestPicture({ base, key, model: chosen.model, prompt: promptFor(ask.script), aspect: ask.aspectRatio, signal: ctl.signal });
+    note.up = up.status;
+    if (up.status === 402) guard.hold('OpenRouter says the credits are gone');
+    // An error answer has no picture in it, so it ends as a miss with the rest.
+    const picture = readPicture(await up.json());
+    if (!picture) return answer(res, 502, { error: 'art_down' });
+    note.cost = picture.cost;
+    return answer(res, 200, { dataUrl: `data:${picture.mime};base64,${picture.b64}`, model: chosen.model, usage: { cost: picture.cost } });
+  } catch {
+    return answer(res, 502, { error: 'art_down' });
+  } finally {
+    clearTimeout(timer);
+    guard.done();
+  }
+}

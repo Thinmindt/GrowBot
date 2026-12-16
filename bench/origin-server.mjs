@@ -6,15 +6,16 @@
  * page, journal and brain run on this computer instead of growbot.dev. It listens on 127.0.0.1
  * only and sits behind `tailscale serve` on its own HTTPS port (never Funnel). It answers the
  * page's /api calls: fixed answers for config and device, the journal and episodes store
- * (origin-store.mjs), the brain's text lanes through OpenRouter (origin-brain.mjs) and hearing
- * through a local whisper server. Everything else under /api answers 501. See bench/README.md,
- * "The creature origin".
+ * (origin-store.mjs), the brain's lanes through OpenRouter (origin-brain.mjs), dream pictures on
+ * OpenRouter's Images API (origin-dream-art.mjs) and hearing through a local whisper server.
+ * Everything else under /api answers 501. See bench/README.md, "The creature origin".
  *
  * Usage:
  *   ORIGIN_URL=https://<machine>.<tailnet>.ts.net:8443 ORIGIN_PORT=8791 ORIGIN_STORE_DIR=~/growbot-origin-store \
  *   WHISPER_URL=http://127.0.0.1:8178/inference node bench/origin-server.mjs
  *   with OPENROUTER_API_KEY in the environment. Optional: ORIGIN_APP_DIR (default app/),
- *   ORIGIN_THIRD_PARTY_DIR (default bench/third-party), ORIGIN_BRAIN_MAP (default bench/origin-brain-map.json).
+ *   ORIGIN_THIRD_PARTY_DIR (default bench/third-party), ORIGIN_BRAIN_MAP (default bench/origin-brain-map.json),
+ *   DREAM_ART_PAINTER (an OpenRouter image model, default google/gemini-3.1-flash-image, or off).
  */
 
 import http from 'node:http';
@@ -26,6 +27,7 @@ import { pipeline } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { createStore } from './origin-store.mjs';
 import { callBrain, OPENROUTER_BASE } from './origin-brain.mjs';
+import { dreamArt, painterFromEnv, createArtGuard } from './origin-dream-art.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -34,7 +36,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const CONFIG_SLUG = 'google/gemini-3.8-flash';
 
 // Body caps, counted while reading. The journal's is the cap the page itself writes for (81,920).
-export const CAPS = { journal: 81920, episodes: 1024 * 1024, brain: 8 * 1024 * 1024, hearing: 10 * 1024 * 1024 };
+export const CAPS = { journal: 81920, episodes: 1024 * 1024, brain: 8 * 1024 * 1024, hearing: 10 * 1024 * 1024, art: 16 * 1024 };
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -94,10 +96,11 @@ export function guard({ method, host, origin }, opts) {
 }
 
 // Exactly eight keys. `updatedAt` must be there and nonzero: the page reads its fleet flags only
-// from an answer that has it. `da:0`: no dream pictures until the dream-art route exists. Never
-// `raw` (redaction off on any origin), `bld` (build reloads), `wall`, `fishwa` or `fellBack`.
-export function configAnswer(updatedAt) {
-  return { ok: true, fast: CONFIG_SLUG, active: CONFIG_SLUG, dream: CONFIG_SLUG, fallback: CONFIG_SLUG, fe: 0, da: 0, updatedAt };
+// from an answer that has it. `da` is 1 while there is a painter: the page loads its dream stage on
+// the next load after it stores that. Never `raw` (redaction off on any origin), `bld` (build
+// reloads), `wall`, `fishwa` or `fellBack`.
+export function configAnswer(updatedAt, painter) {
+  return { ok: true, fast: CONFIG_SLUG, active: CONFIG_SLUG, dream: CONFIG_SLUG, fallback: CONFIG_SLUG, fe: 0, da: painter ? 1 : 0, updatedAt };
 }
 
 function sendText(res, status, text) {
@@ -181,7 +184,7 @@ async function api(req, res, url, opts, note) {
   const sid = url.searchParams.get('sid');
   const m = req.method;
 
-  if (p === '/api/config') return sendJson(res, 200, configAnswer(opts.startedAt));
+  if (p === '/api/config') return sendJson(res, 200, configAnswer(opts.startedAt, opts.painter()));
   // A device token of the server's own; nothing checks it later.
   if (p === '/api/device' && m === 'POST') {
     return sendJson(res, 200, { ok: true, token: crypto.randomBytes(24).toString('hex'), did: crypto.randomBytes(8).toString('hex') });
@@ -224,11 +227,16 @@ async function api(req, res, url, opts, note) {
     const raw = (await readBody(req, CAPS.brain)).toString('utf8');
     return callBrain(res, raw, { stream: p === '/api/llm-stream', map: opts.brainMap, base: opts.brainBase, key: opts.brainKey, note });
   }
+  if (p === '/api/dream-art') {
+    const raw = (await readBody(req, CAPS.art)).toString('utf8');
+    return dreamArt(res, raw, req.headers, { painter: opts.painter, guard: opts.artGuard, base: opts.brainBase, key: opts.brainKey, note });
+  }
   // The backup ears, fish voice, gallery, redeem, transfer, feedback, models and the rest: not here.
   return sendJson(res, 501, { error: 'not_here' });
 }
 
-export function createOriginServer({ originUrl, appDir, thirdPartyDir, store, brainMap, brainBase, brainKey, whisperUrl }) {
+// `painter` is asked on every call; with none passed there are no dream pictures.
+export function createOriginServer({ originUrl, appDir, thirdPartyDir, store, brainMap, brainBase, brainKey, whisperUrl, painter = () => null, artGuard = createArtGuard() }) {
   const u = new URL(originUrl);
   const opts = {
     host: u.host,
@@ -240,6 +248,8 @@ export function createOriginServer({ originUrl, appDir, thirdPartyDir, store, br
     brainBase,
     brainKey,
     whisperUrl,
+    painter,
+    artGuard,
     startedAt: Date.now(),
   };
 
@@ -298,9 +308,11 @@ if (path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
     brainBase: OPENROUTER_BASE,
     brainKey,
     whisperUrl: env.WHISPER_URL,
+    painter: () => painterFromEnv(env),
   });
   server.listen(Number(env.ORIGIN_PORT), '127.0.0.1', () => {
     const { address, port } = server.address();
     console.log(`creature origin on ${address}:${port} for ${new URL(env.ORIGIN_URL).origin}`);
+    console.log(`dream pictures: ${painterFromEnv(env)?.model ?? 'off (DREAM_ART_PAINTER=off)'}`);
   });
 }
