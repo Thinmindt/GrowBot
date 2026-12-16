@@ -227,6 +227,7 @@ test('a person\'s own key, or a request not in the page\'s shape, is answered wi
     now += GAP_MS;
   }
   assert.equal(or.seen.length, 2);
+  assert.ok(!or.seen[0].body.prompt.includes('Setting'), 'no scene words, no setting');
 });
 
 test('a painter that fails, or answers with a link in place of the bytes or with no picture kind, is a bare tag, and the next dream still goes up', async (t) => {

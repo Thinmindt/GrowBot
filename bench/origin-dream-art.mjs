@@ -89,7 +89,7 @@ export function validAsk(ask) {
 export function promptFor({ panels, scene }) {
   const parts = panels.map((p, i) => `(${i + 1}) ${p.narration}`).join(' ');
   const setting = scene.length ? ` Setting: ${scene.join(', ')}.` : '';
-  return `A soft, dreamlike painting of one wide scene, read left to right in ${panels.length} part${panels.length > 1 ? 's' : ''}: ${parts}${setting} No words or letters.`;
+  return `A soft, dreamlike painting of one wide scene, read left to right, one part per sentence: ${parts}${setting} No words or letters.`;
 }
 
 // The Images API request: the bytes inline, never a stored copy behind a link, and the same
