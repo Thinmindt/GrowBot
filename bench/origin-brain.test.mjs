@@ -30,17 +30,24 @@ test('the shipped list has the slug the config sends', () => {
 });
 
 // A slug is safe with reasoning as the page sends it when the page seeds its effort (so it never
-// sends `reasoning: {enabled: false}` there), or when a call with reasoning off was recorded as 200.
+// sends `reasoning: {enabled: false}` there), when a call with reasoning off was recorded as 200, or
+// when its entry names the effort the origin sends instead of off.
 function unsafeSlugs(map, seed) {
   const off = (r) => r?.status === 200 && r.reasoning?.enabled === false && /^\d{4}-\d{2}-\d{2}$/.test(r.date);
-  return Object.keys(map).filter((slug) => !seed.includes(slug) && !off(map[slug].recorded));
+  return Object.keys(map).filter((slug) => !seed.includes(slug) && !off(map[slug].recorded) && typeof map[slug].effort !== 'string');
 }
 
-test('every listed slug is in the page\'s effort seed or has a recorded 200 with reasoning off', () => {
+test('every listed slug is in the page\'s effort seed, has a recorded 200 with reasoning off, or names an effort', () => {
   const seed = JSON.parse(PAGE.match(/var _seed=(\[[^\]]*\]);/)[1]); // next.html:6971
   assert.deepEqual(unsafeSlugs(MAP, seed), []);
   const recorded = { status: 200, reasoning: { enabled: false }, date: '2026-12-15' };
-  assert.deepEqual(unsafeSlugs({ [seed[0]]: {}, 'x/unseeded': {}, 'x/recorded': { recorded } }, seed), ['x/unseeded']);
+  const map = { [seed[0]]: {}, 'x/unseeded': {}, 'x/recorded': { recorded }, 'x/effort': { effort: 'low' } };
+  assert.deepEqual(unsafeSlugs(map, seed), ['x/unseeded']);
+});
+
+test('the shipped list has the slug the page\'s ears ask for', () => {
+  const ears = PAGE.match(/var body=\{model:"([^"]+)",max_tokens:/)[1]; // next.html:8668, sent with no reasoning field
+  assert.ok(Object.hasOwn(MAP, ears), ears);
 });
 
 // The page's own patterns, each read from the line that holds it, so a change to the page fails here.
@@ -158,6 +165,16 @@ test('only the listed body keys go upstream, each as the page sent it', async (t
   assert.deepEqual(Object.keys(up).sort(), ['max_tokens', 'messages', 'model', 'provider', 'reasoning', 'response_format', 'stream']);
   for (const k of ['model', 'max_tokens', 'messages', 'reasoning', 'response_format', 'stream']) assert.deepEqual(up[k], sent[k], k);
   assert.deepEqual(up.provider, { ...sent.provider, data_collection: 'deny', zdr: true });
+});
+
+test('a listed effort replaces reasoning off and nothing else', async (t) => {
+  const map = { 'x/needs-effort': { effort: 'low' }, 'x/plain': {} };
+  const { port, seen } = await rig(t, ok, { map });
+  const off = { enabled: false };
+  await post(port, pageBody({ model: 'x/needs-effort', reasoning: off })); // a think
+  await post(port, pageBody({ model: 'x/needs-effort', reasoning: { enabled: true } })); // a dream
+  await post(port, pageBody({ model: 'x/plain', reasoning: off }));
+  assert.deepEqual(seen.map((s) => s.body.reasoning), [{ effort: 'low' }, { enabled: true }, off]);
 });
 
 test('a buffered answer comes back as sent, without OpenRouter\'s own headers', async (t) => {

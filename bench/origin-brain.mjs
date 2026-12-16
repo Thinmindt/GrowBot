@@ -36,9 +36,11 @@ export function errorFor(upstreamStatus) {
 }
 
 // The listed keys, as the page sent them (a key it left out is undefined and JSON drops it), with
-// the page's provider routing kept and the two privacy fields forced over it.
-export function upstreamBody(body) {
+// the page's provider routing kept and the two privacy fields forced over it. A list entry's
+// `effort` goes up in place of the page's reasoning off, which some models refuse.
+export function upstreamBody(body, entry = {}) {
   const out = Object.fromEntries(BODY_KEYS.map((k) => [k, body[k]]));
+  if (entry.effort && body.reasoning?.enabled === false) out.reasoning = { effort: entry.effort };
   out.provider = { ...body.provider, data_collection: 'deny', zdr: true };
   return out;
 }
@@ -69,7 +71,7 @@ export async function callBrain(res, raw, { stream, map, base, key, note }) {
     up = await fetch(base + '/chat/completions', {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key },
-      body: JSON.stringify(upstreamBody(body)),
+      body: JSON.stringify(upstreamBody(body, map[body.model])),
       signal: ctl.signal,
     });
   } catch {

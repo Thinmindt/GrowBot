@@ -334,12 +334,33 @@ code, so the key can go nowhere else. Three limits:
 
 - **Only listed slugs.** [origin-brain-map.json](origin-brain-map.json) is the list, and any other slug
   is 500 `brain_setup`, so a `?model=` in the page's address cannot spend the key on a model nobody
-  chose. A slug goes on the list only if the page seeds its reasoning effort (`app/v3/next.html:6971`,
-  so it never sends reasoning off for it), or with the record of a call that answered 200 with
-  reasoning off: `"<slug>": {"recorded": {"status": 200, "reasoning": {"enabled": false}, "date":
-  "YYYY-MM-DD"}}`. The tests check the shipped list against the page's seed; a list named by
-  `ORIGIN_BRAIN_MAP` takes the same shape and is not checked. To try another model, put it on the list
-  and open the page with `?model=<slug>`.
+  chose. For a model it does not seed (`app/v3/next.html:6971`), the page asks for reasoning off on
+  every think, and many models refuse that with a 400 the page never learns from here (it reaches the
+  page as `brain_refused`). So a slug goes on the list only if the page seeds it, with the record of a
+  call that answered 200 with reasoning off (`{"recorded": {"status": 200, "reasoning": {"enabled":
+  false}, "date": "YYYY-MM-DD"}}`), or with an `effort` the origin sends in place of reasoning off
+  (`{"effort": "low"}`). A dream's reasoning, and any effort the page names, go up unchanged. The tests
+  check the shipped list; a list named by `ORIGIN_BRAIN_MAP` takes the same shape and is not checked.
+  To try a model, put it on the list and open the page with `?model=<slug>`.
+
+  The shipped list. Prices are OpenRouter's per million tokens in and out, and the efforts are those its
+  catalogue listed, both read 2026-12-15. None has been called from here yet.
+
+  | Slug | Entry | In / out | Why |
+  |------|-------|----------|-----|
+  | `google/gemini-3.8-flash` | seeded | $0.83 / $4.13 | the page's default |
+  | `google/gemini-3.7-flash` | seeded | $0.75 / $3.75 | the page's ears ask for it by name |
+  | `z-ai/glm-5.3-flash` | `low` (refuses off) | $0.07 / $0.24 | the page's other known default, the cheapest |
+  | `google/gemini-3.1-flash-lite` | `none` | $0.25 / $1.50 | a cheap Gemini that can stop thinking |
+  | `anthropic/claude-haiku-5.5` | `none` | $0.10 / $0.50 | small, quick and cheap |
+  | `openai/gpt-5.4-mini` | `none` | $0.75 / $4.50 | OpenAI's small model |
+  | `anthropic/claude-opus-5.5` | `low` (refuses off) | $4 / $20 | for fun |
+  | `openai/gpt-6.2-sol` | `low` (refuses off) | $2 / $10 | for fun |
+  | `google/gemini-4-neon` | `low` (refuses off) | $3 / $15 | for fun |
+
+  Each takes pictures and has a zero-retention provider. The last three cost two to five times the
+  default per token and think on every call, and a dream on one thinks at the model's own default
+  effort.
 - **Only listed body keys.** `model`, `max_tokens`, `messages`, `reasoning`, `response_format`,
   `provider` and `stream` go up, as sent; any other key the page sends stays here.
 - **No training, no retention.** Every call carries `provider.data_collection: "deny"` and
