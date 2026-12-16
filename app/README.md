@@ -20,15 +20,19 @@ Newer comments in five files named testers or pointed at internal notes. In this
 ## Edited code
 
 One change of this fork's own, so it reaches only the page the bench origin serves (`bench/origin-server.mjs`), never
-growbot.dev. A new copy of `v3/next.html` from growbot.dev drops it; make it again, and `bench/page-hearing.test.mjs`
-fails until it is back.
+growbot.dev: two drops that toasted "…didn't catch that" for sound that held no speech now go quietly, and their drop
+logs stay. A new copy of `v3/next.html` from growbot.dev undoes it; make it again, and `bench/page-hearing.test.mjs`
+fails until it is back. Added 2026-12-16.
 
-- `v3/next.html:3309`, the empty-answer rule in `heardText`, no longer toasts "…didn't catch that". An empty answer,
-  or one that was only sound labels such as `*thud*` (stripped at `:3279`, whose comment now says so), is the ear
-  finding no speech, so it is dropped quietly, the same way the page's no-speech gate (`_sttGate`, `:3163`) drops a clip. The
-  `_heardDrop("empty")` log stays. The other "…didn't catch that" rules in `heardText` are unchanged, and so are the
-  checks that refuse a clip before the ear is asked (an empty recording `:3104`, too short `:8872` and `:9466`,
-  unvoiced `:8903`), which still toast. Added 2026-12-16.
+- `v3/next.html:3309`, the empty-answer rule in `heardText`. An empty answer, or one that was only sound labels such as
+  `*thud*` (stripped at `:3279`, whose comment now says so), is the ear finding no speech, so it is dropped the same way
+  the page's no-speech gate (`_sttGate`, `:3163`) drops a clip.
+- `v3/next.html:8903`, the unvoiced gate in `pcmUttStop`, which drops a clip with too little sustained sound (a tap, a
+  door, a fan) before the ear is asked. Its three toasts are gone, including the one after the speech judge's second
+  look finds no speech; the comment at `:8697` on that look now says so.
+
+Still toasting, unchanged: the other "…didn't catch that" rules in `heardText`, and the checks that refuse a clip
+before it is judged as sound (an empty recording `:3104`, too short `:8872` and `:9466`).
 
 ## Changes since the 2026-11-27 copy
 
