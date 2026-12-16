@@ -261,7 +261,7 @@ unset k
 
 Optional: `ORIGIN_APP_DIR` (default `app/`), `ORIGIN_THIRD_PARTY_DIR` (default `bench/third-party/`,
 git-ignored), `ORIGIN_BRAIN_MAP` (default [origin-brain-map.json](origin-brain-map.json), the brain's
-list of slugs, below). Then, on the
+list of slugs, below), `DREAM_ART_PAINTER` (the dream painter, below). Then, on the
 computer that runs Tailscale, next to the bench's mapping on 443:
 
 ```bash
@@ -275,7 +275,8 @@ creature again.
 
 **What it serves.** `/` and `/move` are `app/v3/next.html`. Any other path is looked up, query
 dropped, in `app/` and then in the third-party folder, laid out by site path (`v3/mespeak.js`,
-`v2/en-us.json`, `vendor/mediapipe/...`, `fonts/departure-mono.woff2`; see `app/README.md` for each
+`v2/en-us.json`, `vendor/mediapipe/...`, `fonts/departure-mono.woff2`, and for the on-phone speech
+judge `ml/ort.min.js` with its wasm files and `ml/silero_vad.onnx`; see `app/README.md` for each
 file's source and licence). Everything else is a 404: start with the folder empty and the log lists
 what the page asks for. Every file it serves carries `Content-Security-Policy: script-src 'self'
 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob:; worker-src 'self' blob:`, which keeps the page's
@@ -291,17 +292,18 @@ refused); and a GET that names an Origin must name that one.
 
 | Path | Answer |
 |---|---|
-| `GET /api/config` | `{ok, fast, active, dream, fallback, fe: 0, da: 0, updatedAt}`, every lane `google/gemini-3.8-flash`, `updatedAt` the server's start. Never `raw`, `bld`, `wall`, `fishwa` or `fellBack`. |
+| `GET /api/config` | `{ok, fast, active, dream, fallback, fe: 0, da, updatedAt}`, every lane `google/gemini-3.8-flash`, `da` 1 while there is a dream painter and 0 when it is off, `updatedAt` the server's start. Never `raw`, `bld`, `wall`, `fishwa` or `fellBack`. |
 | `POST /api/device` | a new random token and device id; nothing checks them later |
 | `GET /api/device` | `{ok: true, hasPass: true}`, and no money fields |
 | `/api/hit`, `/api/ev` | 204, nothing kept |
 | `/api/journal`, `/api/episodes` | the store, below |
 | `/api/llm?target=groq-audio` | the page's form, passed to `WHISPER_URL` with only its Content-Type, and dropped when the phone gives up; any failure is 503 `{"error":"ear_down"}` |
 | `/api/llm?target=openrouter`, `/api/llm-stream?target=openrouter` | the brain, below |
-| anything else | 501 `{"error":"not_here"}`: the backup ears, models, fish voice, gallery, redeem, transfer, feedback, dream pictures |
+| `POST /api/dream-art` | dream pictures, below |
+| anything else | 501 `{"error":"not_here"}`: the backup ears, models, fish voice, gallery, redeem, transfer, feedback |
 
 Bodies are capped as they arrive: the journal at 81,920 bytes (the page's own figure), episodes 1 MiB,
-the brain 8 MiB, hearing 10 MiB; past the cap the answer is 413.
+the brain 8 MiB, hearing 10 MiB, dream pictures 16 KiB; past the cap the answer is 413.
 
 **The store** ([origin-store.mjs](origin-store.mjs)) keeps everything under `ORIGIN_STORE_DIR` (mode
 700), which must be outside the repository and where no agent seat can mount it: the rows are
@@ -405,6 +407,16 @@ as they come. An error never carries OpenRouter's wording, only a fixed tag:
 Never 400, 401, 402 or 403: the page reads those as its own gates, the credit screen or a refusal at
 the door. The tests run every tag through the page's own error patterns.
 
+**The ear and picture memory.** The page names sounds with `google/gemini-3.7-flash`, sending the clip
+as an `input_audio` part, and that slug is on the list, so the call goes up as sent. Any error on a
+call that carries a clip is a plain-text 503 instead of the table's JSON: the page reads a JSON error
+as an empty name and stays deaf with no sign, while a body that is not JSON counts as a strike and
+logs a `listen` row with `skip: "err"` (`app/v3/next.html:8729`, `:8732`). Picture memory compares on
+`google/gemini-2.5-flash`, which OpenRouter no longer serves and which is not on the list, so compares
+answer 500 `brain_setup` and the page calls picture memory unavailable. Opening the page with
+`?vmcompare=same` keeps compares on the waking model instead (`app/v3/visual-memory.js:393-394`); the
+page reads it from the address on every compare, so it stays in the bookmark.
+
 **The contract.** One run of the capture records a buffered and a streamed answer from OpenRouter,
 each with its status, sent as the origin sends a spoken turn (two short calls), in
 `fixtures/openrouter/capture.json` with the day's date. Run it in a feature-branch worktree on the
@@ -425,9 +437,80 @@ when the brain stops answering as it did.
 
 **What it logs.** One JSON line per request: method, path (never the query, which carries the pairing
 code and the journal key), the `target` on `/api/llm`, status, Host, Origin, milliseconds, for the
-brain OpenRouter's status as `up`, and `cut: true` when the answer was cut off (the phone gave up, a
-stream broke); a request cut off before its answer began has status `null`. No other header values
-and no bodies.
+brain and dream pictures OpenRouter's status as `up`, for dream pictures the model as `art`, the
+shape, the number of sentences and the cost, and `cut: true` when the answer was cut off (the phone
+gave up, a stream broke); a request cut off before its answer began has status `null`. No other header
+values, no bodies and none of the dream's words.
+
+### Dream pictures
+
+[origin-dream-art.mjs](origin-dream-art.mjs) stands in for growbot.dev's `/api/dream-art`. When the
+config says `da: 1`, the page loads its dream stage on the next load (so pictures start on the
+second), and each dream asks for one picture: up to six sentences, up to four scene words and one of
+eight shapes. The route builds a prompt from those words and paints on OpenRouter's Images API with
+the same key as the brain. The dream's words go to OpenRouter and the provider it routes to, never to
+the log. Nothing is stored.
+
+**The painter.** `DREAM_ART_PAINTER` names an OpenRouter image model; unset, it is Nano Banana 2,
+`google/gemini-3.1-flash-image`, about 7 cents a picture at OpenRouter's listed price (untried here);
+`off` turns pictures off. It is read on every call, by the route and by the config's `da`, so `off` and
+`da: 0` always agree, and a page that loads while it is off is told the dream the old way. The server
+still starts with pictures off, and says so in its first lines. A running server's environment does
+not change, so changing the painter means a restart.
+
+**What goes up.** `POST https://openrouter.ai/api/v1/images` with the key, the content type and
+`{model, prompt, aspect_ratio, n: 1, response_format: "b64_json", provider: {data_collection: "deny",
+zdr: true}}`: the page's shape as it is, the picture's bytes inline rather than a stored copy behind a
+link, and the brain's no-training, zero-retention routing. Whether the Images API honours that routing
+is what the day-1 call below checks. The answer's `data[0].b64_json` and `media_type` (PNG, JPEG or
+WebP) become the page's `dataUrl`, with the model and `usage.cost` when OpenRouter gives one. An answer
+with a `url` in place of the bytes is refused rather than fetched from a second host.
+
+**The runaway guard.** It counts calls sent, not pictures delivered, since a call the phone gave up on
+can still be billed:
+
+- one call at a time: another while one is out is 429 `art_busy`;
+- 90 s between the starts of two calls: sooner is 429 `art_soon`;
+- the tenth call in any hour trips a fuse, and so does OpenRouter answering 402 (the credits are gone).
+  Pictures then stay off until the server restarts: 503 `art_hold`, and one line on stderr.
+
+The page asks for at most about six pictures an hour, so only the moon button pressed again and again,
+or a bug, reaches the fuse. Ten calls cost about 70 cents on Nano Banana 2. The page's own breaker stops
+a phone asking for the rest of the UTC day after three dreams in a row with no picture.
+
+**What the page gets.**
+
+| Case | Answer |
+|---|---|
+| a picture | 200 `{dataUrl: "data:image/png;base64,...", model, usage: {cost}}`, or JPEG or WebP as OpenRouter sent it |
+| a person's own OpenRouter key (`x-openrouter-key`, with `imageModel`) | 501 `no_own_key`; the key is not read |
+| not the page's shape | 400 `bad_request` |
+| `DREAM_ART_PAINTER=off` | 503 `art_off` |
+| the guard | 429 `art_busy`, 429 `art_soon`, 503 `art_hold` |
+| OpenRouter fails, refuses, answers with a link, or takes over 25 s (the page gives up at 30) | 502 `art_down` |
+
+Every error is a bare tag, never OpenRouter's wording, which can echo the prompt. The call is dropped
+when the phone gives up. A test cuts the page's request code (`DreamHooks._paint`,
+`app/v3/dream-stage.js`) out of the page and compares the headers it sends and the fields it sends and
+reads with the route's own list, so a change to the page fails it.
+
+**The day-1 call.** One run of the image capture asks for one two-sentence dream at 21:9, as the route
+asks, and records the answer in `fixtures/openrouter/image-capture.json` with the date, the time it
+took, the provider OpenRouter names (its `X-Provider-Name` header) and the generation id. The
+picture's bytes are cut to their first 64 characters, with their full length kept. Run it the way the
+brain's capture runs, in a feature-branch worktree, and commit the file there:
+
+```bash
+read -rs k
+OPENROUTER_API_KEY="$k" node bench/openrouter-image-capture.mjs
+unset k
+```
+
+The tests then pin that the answer was a 200 inside 25 s with the picture where the route reads it.
+Until it is committed, that test is skipped. On OpenRouter's activity page, the call's row should show
+a zero-retention provider (Google Vertex for Nano Banana 2); keep what it shows with the recording. A
+row showing any other provider means the Images API did not honour the routing, and pictures stay off
+until the operator decides.
 
 ## Tests
 
@@ -442,5 +525,5 @@ every field and key, except the ones that say what a file or row is (`format`, `
 (a case variant, a trailing space, a zero-width character inside), which are counted, never named.
 
 The creature origin's tests stand in for OpenRouter and whisper with servers on 127.0.0.1 and write
-only to temporary folders, so they need no network and no key. The one that reads OpenRouter's
-recorded answers reads the committed capture, above.
+only to temporary folders, so they need no network and no key. The two that read OpenRouter's
+recorded answers read the committed captures, above.
