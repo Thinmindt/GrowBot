@@ -365,7 +365,7 @@ code, so the key can go nowhere else. Three limits:
   | `anthropic/claude-sonnet-5` | catalogue | $2 / $10 | a step up: Claude's middle model |
   | `google/gemma-4-31b-it` | catalogue | $0.20 / $0.40 | for fun: an open-weights model |
   | `deepseek/deepseek-v4-flash-vision-exp` | catalogue | $0.22 / $0.65 | for fun: an experimental vision model |
-  | `moonshotai/kimi-k2.6` | catalogue | $0.65 / $3.41 | for fun: a voice of its own |
+  | `moonshotai/kimi-k2.6` | catalogue | $0.65 / $3.41 | for fun: a voice of its own, but blind here (below) |
   | `x-ai/grok-4.20` | catalogue | $1.25 / $2.50 | for fun: a different personality |
   | `mistralai/mistral-medium-3-5` | catalogue | $1.50 / $7.50 | for fun: served by Mistral's own zero-retention endpoint |
   | `openai/gpt-6.2-sol` | `low` | $2 / $10 | for fun |
@@ -373,11 +373,15 @@ code, so the key can go nowhere else. Three limits:
   | `anthropic/claude-opus-5.5` | `low` | $4 / $20 | for fun |
   | `openai/gpt-6.3-astra` | `low` | $8 / $40 | for fun: the splurge |
 
-  Each takes pictures and has a zero-retention provider. The models with `low` cannot turn reasoning
-  off, so every think and dream on them goes up at effort low. Against the default's price per token,
-  the step-up models cost about one to two and a half times as much, Sol, Neon and Opus two to five
-  times, and Astra about ten times. The catalogue lists no reasoning efforts for Gemma 4, Kimi K2.6 or
-  Grok 4.20; the page's reasoning off goes up to them as sent.
+  Each takes pictures and has a zero-retention provider. Kimi K2.6 still sees no pictures here: the page
+  pins its picture turns to Moonshot AI with no fallback (`app/v3/next.html:6597`), Moonshot AI has no
+  zero-retention endpoint, so such a turn is expected to be refused and retried without the picture
+  (untried). The models with `low` cannot turn reasoning off, so every think and dream on them goes up
+  at effort low. At the standard price, against the default's price per token, the step-up models cost
+  about one to two and a half times as much, Sol, Neon and Opus two to five times, and Astra about ten
+  times. Several have a pricier zero-retention tier as well (Astra's is twice its standard price), and
+  nothing in the request picks the tier. The catalogue lists no reasoning efforts for Gemma 4, Kimi
+  K2.6 or Grok 4.20; the page's reasoning off goes up to them as sent.
 - **Only listed body keys.** `model`, `max_tokens`, `messages`, `reasoning`, `response_format`,
   `provider` and `stream` go up, as sent; any other key the page sends stays here.
 - **No training, no retention.** Every call carries `provider.data_collection: "deny"` and
