@@ -30,19 +30,28 @@ test('the shipped list has the slug the config sends', () => {
 });
 
 // A slug is safe with reasoning as the page sends it when the page seeds its effort (so it never
-// sends `reasoning: {enabled: false}` there), when a call with reasoning off was recorded as 200, or
-// when its entry names the effort the origin sends instead of off.
+// sends `reasoning: {enabled: false}` there), when a call with reasoning off was recorded as 200, when
+// OpenRouter's catalogue said on a given date that its reasoning is optional, or when its entry names
+// an effort the origin sends instead of off ("none" is off under another name, so it does not count).
 function unsafeSlugs(map, seed) {
-  const off = (r) => r?.status === 200 && r.reasoning?.enabled === false && /^\d{4}-\d{2}-\d{2}$/.test(r.date);
-  return Object.keys(map).filter((slug) => !seed.includes(slug) && !off(map[slug].recorded) && typeof map[slug].effort !== 'string');
+  const date = (d) => /^\d{4}-\d{2}-\d{2}$/.test(d);
+  const off = (r) => r?.status === 200 && r.reasoning?.enabled === false && date(r.date);
+  const optional = (c) => c?.reasoning === 'optional' && date(c.date);
+  const effort = (e) => typeof e === 'string' && e !== '' && e !== 'none';
+  return Object.keys(map).filter((slug) => {
+    const e = map[slug];
+    return !seed.includes(slug) && !off(e.recorded) && !optional(e.catalogue) && !effort(e.effort);
+  });
 }
 
-test('every listed slug is in the page\'s effort seed, has a recorded 200 with reasoning off, or names an effort', () => {
+test('every listed slug is seeded by the page, recorded or catalogued with reasoning off, or names an effort', () => {
   const seed = JSON.parse(PAGE.match(/var _seed=(\[[^\]]*\]);/)[1]); // next.html:6971
+  seed.push(PAGE.match(/\/\*GLM-DEFAULT\{\*\/ if\(!o\["([^"]+)"\]\)/)[1]); // the page's other seed, same line
   assert.deepEqual(unsafeSlugs(MAP, seed), []);
   const recorded = { status: 200, reasoning: { enabled: false }, date: '2026-12-15' };
-  const map = { [seed[0]]: {}, 'x/unseeded': {}, 'x/recorded': { recorded }, 'x/effort': { effort: 'low' } };
-  assert.deepEqual(unsafeSlugs(map, seed), ['x/unseeded']);
+  const catalogue = { reasoning: 'optional', date: '2026-12-15' };
+  const map = { [seed[0]]: {}, 'x/unseeded': {}, 'x/recorded': { recorded }, 'x/catalogue': { catalogue }, 'x/effort': { effort: 'low' }, 'x/none': { effort: 'none' } };
+  assert.deepEqual(unsafeSlugs(map, seed), ['x/unseeded', 'x/none']);
 });
 
 test('the shipped list has the slug the page\'s ears ask for', () => {
@@ -171,10 +180,10 @@ test('a listed effort replaces reasoning off and nothing else', async (t) => {
   const map = { 'x/needs-effort': { effort: 'low' }, 'x/plain': {} };
   const { port, seen } = await rig(t, ok, { map });
   const off = { enabled: false };
-  await post(port, pageBody({ model: 'x/needs-effort', reasoning: off })); // a think
-  await post(port, pageBody({ model: 'x/needs-effort', reasoning: { enabled: true } })); // a dream
+  await post(port, pageBody({ model: 'x/needs-effort', reasoning: off })); // a think, or a dream while DREAM_DEEP is off
+  await post(port, pageBody({ model: 'x/needs-effort', reasoning: { effort: 'medium' } })); // an effort the page chose
   await post(port, pageBody({ model: 'x/plain', reasoning: off }));
-  assert.deepEqual(seen.map((s) => s.body.reasoning), [{ effort: 'low' }, { enabled: true }, off]);
+  assert.deepEqual(seen.map((s) => s.body.reasoning), [{ effort: 'low' }, { effort: 'medium' }, off]);
 });
 
 test('a buffered answer comes back as sent, without OpenRouter\'s own headers', async (t) => {
