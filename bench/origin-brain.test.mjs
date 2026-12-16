@@ -56,11 +56,13 @@ test('every listed slug is seeded by the page, recorded or catalogued with reaso
 
 // The page's ear call (next.html:8668-8670), read in its own form: the slug, the token limit when it
 // is not asked about music, no reasoning, a text part and the clip as a wav.
-const EAR_CALL = /var body=\{model:"([^"]+)",max_tokens:\/\*MUSIC-DESC\{\*\/[^/]*\/\*\}MUSIC-DESC\*\/(\d+),messages:\[\{role:"user",content:\[[^\n]*\n\s*\{type:"text",text:prompt\},\n\s*\{type:"input_audio",input_audio:\{data:[^,]*,format:"wav"\}\}\]\}\]\};/;
+const EAR_CALL = /var body=\{model:"([^"]+)",max_tokens:\/\*MUSIC-DESC\{\*\/[^/]*\/\*\}MUSIC-DESC\*\/(\d+),messages:\[\{role:"user",content:\[ *(?:\/\/[^\n]*)?\n\s*\{type:"text",text:prompt\},\n\s*\{type:"input_audio",input_audio:\{data:[^,]*,format:"wav"\}\}\]\}\]\};/;
 
 test('the capture\'s ear call is the page\'s, and the list has its slug', () => {
   const page = PAGE.match(EAR_CALL);
   assert.ok(page, 'the page builds its ear call in another form');
+  // A part added on the line that holds the comment is another form too.
+  assert.equal(PAGE.replace('content:[   // NO reasoning', 'content:[{type:"text",text:SYS},   // NO reasoning').match(EAR_CALL), null);
   assert.deepEqual([EAR.model, EAR.max_tokens], [page[1], Number(page[2])]);
   assert.deepEqual(Object.keys(EAR).sort(), ['max_tokens', 'messages', 'model']);
   assert.deepEqual(EAR.messages[0].content.map((part) => part.input_audio?.format ?? part.type), ['text', 'wav']);
