@@ -45,9 +45,11 @@ export function upstreamBody(body, entry) {
   return out;
 }
 
-// The ear's call carries a sound clip. A JSON error leaves the ear deaf with no sign on the phone (an
-// empty name, app/v3/next.html:8732), so its errors are a plain-text 503, which the page counts as a
-// strike and logs as a `listen` row with `skip: "err"` (:8729).
+// The ear's call carries a sound clip. A JSON error gives the ear an empty name and no strike
+// (app/v3/next.html:8732), so a refused clip (a slug not on the list, or OpenRouter refusing it)
+// would leave the ear deaf with no sign. A refusal is a plain-text 503 instead, which the page counts
+// as a strike and logs as a `listen` row with `skip: "err"` (:8729). Two strikes turn the ear off
+// until the page reloads (:8714), so a busy or failing OpenRouter, which clears on its own, stays JSON.
 const isEar = (body) => body.messages.some((m) => Array.isArray(m.content) && m.content.some((part) => part.type === 'input_audio'));
 
 function answer(res, status, tag, ear) {
@@ -85,13 +87,13 @@ export async function callBrain(res, raw, { stream, map, base, key, note }) {
       signal: ctl.signal,
     });
   } catch {
-    return answer(res, 500, 'brain_down', ear);
+    return answer(res, 500, 'brain_down');
   }
   note.up = up.status;
   if (!up.ok) {
     await up.body.cancel(); // frees the connection
     const { status, tag } = errorFor(up.status);
-    return answer(res, status, tag, ear);
+    return answer(res, status, tag, ear && tag === 'brain_refused');
   }
   res.writeHead(
     200,
