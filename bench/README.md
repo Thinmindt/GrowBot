@@ -359,13 +359,25 @@ code, so the key can go nowhere else. Three limits:
   | `z-ai/glm-5.3-flash` | seeded | $0.07 / $0.24 | the page's other known brain, the cheapest |
   | `anthropic/claude-haiku-5.5` | catalogue | $0.10 / $0.50 | small, quick and cheap |
   | `openai/gpt-5.4-mini` | catalogue | $0.75 / $4.50 | OpenAI's small model |
-  | `anthropic/claude-opus-5.5` | `low` | $4 / $20 | for fun |
+  | `openai/gpt-6.1-terra` | catalogue | $1 / $5 | a step up: OpenAI's middle model |
+  | `z-ai/glm-5.4` | `low` | $1.40 / $4.40 | a step up from GLM 5.3 Flash |
+  | `google/gemini-4-hydrogen` | `low` | $1.50 / $7.50 | a step up: Gemini 4, below Neon |
+  | `anthropic/claude-sonnet-5` | catalogue | $2 / $10 | a step up: Claude's middle model |
+  | `google/gemma-4-31b-it` | catalogue | $0.20 / $0.40 | for fun: an open-weights model |
+  | `deepseek/deepseek-v4-flash-vision-exp` | catalogue | $0.22 / $0.65 | for fun: an experimental vision model |
+  | `moonshotai/kimi-k2.6` | catalogue | $0.65 / $3.41 | for fun: a voice of its own |
+  | `x-ai/grok-4.20` | catalogue | $1.25 / $2.50 | for fun: a different personality |
+  | `mistralai/mistral-medium-3-5` | catalogue | $1.50 / $7.50 | for fun: served by Mistral's own zero-retention endpoint |
   | `openai/gpt-6.2-sol` | `low` | $2 / $10 | for fun |
   | `google/gemini-4-neon` | `low` | $3 / $15 | for fun |
+  | `anthropic/claude-opus-5.5` | `low` | $4 / $20 | for fun |
+  | `openai/gpt-6.3-astra` | `low` | $8 / $40 | for fun: the splurge |
 
-  Each takes pictures and has a zero-retention provider. The last three cannot turn reasoning off, so
-  every think and dream on them goes up at effort low, and they cost two to five times the default per
-  token.
+  Each takes pictures and has a zero-retention provider. The models with `low` cannot turn reasoning
+  off, so every think and dream on them goes up at effort low. Against the default's price per token,
+  the step-up models cost about one to two and a half times as much, Sol, Neon and Opus two to five
+  times, and Astra about ten times. The catalogue lists no reasoning efforts for Gemma 4, Kimi K2.6 or
+  Grok 4.20; the page's reasoning off goes up to them as sent.
 - **Only listed body keys.** `model`, `max_tokens`, `messages`, `reasoning`, `response_format`,
   `provider` and `stream` go up, as sent; any other key the page sends stays here.
 - **No training, no retention.** Every call carries `provider.data_collection: "deny"` and
