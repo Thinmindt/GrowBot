@@ -235,7 +235,7 @@ node bench/watch-filter.mjs <raw folder> <output folder>
 
 ## The creature origin
 
-[origin-server.mjs](origin-server.mjs) serves GrowBot's page, `app/` unchanged, from an origin the
+[origin-server.mjs](origin-server.mjs) serves GrowBot's page, `app/` with the one fork edit `app/README.md` lists, from an origin the
 operator holds instead of growbot.dev, and answers the page's `/api` calls on this computer. Like the
 bench server it has no dependencies, listens on 127.0.0.1 only, and sits behind Tailscale Serve,
 on its own HTTPS port. Never Funnel.
@@ -408,7 +408,13 @@ Never 400, 401, 402 or 403: the page reads those as its own gates, the credit sc
 the door. The tests run every tag through the page's own error patterns.
 
 **The ear and picture memory.** The page names sounds with `google/gemini-3.7-flash`, sending the clip
-as an `input_audio` part, and that slug is on the list, so the call goes up as sent. A refused call
+as an `input_audio` part, and that slug is on the list, so the call goes up as sent. This is not whisper:
+it names the clips the page's speech judge refuses and hums or tunes, on the operator's key like the brain.
+
+**No free brain.** growbot.dev's free brain thinks on `:free` slugs, which are not on the list, so a
+free-brain pick answers 500 `brain_setup`; the origin never sends the credit wall that switches a
+creature to it, and every call is on the operator's key. The page's rules that skip the free brain
+(sound names, dream pictures) apply here only to that failing pick. A refused call
 that carries a clip (a slug not on the list, or `brain_refused`) is a plain-text 503 instead of the
 table's JSON: the page reads a JSON error as an empty name and stays deaf with no sign, while a body
 that is not JSON counts as a strike and logs a `listen` row with `skip: "err"` (`app/v3/next.html:8729`,
