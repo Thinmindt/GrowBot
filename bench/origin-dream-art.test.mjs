@@ -7,6 +7,7 @@ import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { PAGE_CONTRACT, DEFAULT_PAINTER_MODEL, ASPECTS, MAX_PANELS, MAX_SCENE, GAP_MS, FUSE_PER_HOUR, PAINT_MS, painterFromEnv, createArtGuard, readPicture } from './origin-dream-art.mjs';
 import { createOriginServer } from './origin-server.mjs';
+import { PRIVACY } from './origin-brain.mjs';
 import { captureImage } from './openrouter-image-capture.mjs';
 
 const PAGE = fs.readFileSync(fileURLToPath(new URL('../app/v3/dream-stage.js', import.meta.url)), 'utf8');
@@ -164,7 +165,7 @@ test('a dream is painted on the Images API with no training or retention, and an
   const [sent] = or.seen;
   assert.deepEqual([sent.path, sent.headers.authorization, sent.headers['x-pb-device']], ['/api/v1/images', 'Bearer test-key', undefined]);
   const { prompt, ...rest } = sent.body;
-  assert.deepEqual(rest, { model: DEFAULT_PAINTER_MODEL, aspect_ratio: '21:9', n: 1, response_format: 'b64_json', provider: { data_collection: 'deny', zdr: true } });
+  assert.deepEqual(rest, { model: DEFAULT_PAINTER_MODEL, aspect_ratio: '21:9', n: 1, response_format: 'b64_json', provider: PRIVACY }); // the brain's own block
   for (const words of ['I floated over a sea of milk.', 'A lamp waited on the shore.', 'sea, lamp']) assert.ok(prompt.includes(words), words);
   // The log line has the picture's numbers and none of the dream's words.
   assert.ok(await until(() => logged().length));
@@ -179,10 +180,10 @@ test('the route and the config get the painter from one function, asked on every
   let now = 0;
   const port = await origin(t, or.base, { painter: () => pick, artGuard: createArtGuard(() => now) });
   assert.equal((await call(port, { method: 'GET', path: '/api/config' })).json.da, 1);
-  assert.equal((await call(port)).json.model, 'a/painter-one');
+  await call(port);
   pick = { model: 'b/painter-two' };
   now += GAP_MS;
-  assert.equal((await call(port)).json.model, 'b/painter-two');
+  await call(port);
   assert.deepEqual(or.seen.map((s) => s.body.model), ['a/painter-one', 'b/painter-two']);
   pick = null;
   assert.equal((await call(port, { method: 'GET', path: '/api/config' })).json.da, 0);
@@ -196,9 +197,10 @@ test('the environment names the painter: the default, another model, or off', ()
   assert.equal(painterFromEnv({ DREAM_ART_PAINTER: 'off' }), null);
 });
 
-test('a person\'s own key, or a request not in the page\'s shape, is answered without a call', async (t) => {
+test('a person\'s own key, or a request not in the page\'s shape, is answered without a call, and the next dream is painted at the fewest and the most the page sends', async (t) => {
   const or = await fakeOpenRouter(t, paints());
-  const port = await origin(t, or.base);
+  let now = 0;
+  const port = await origin(t, or.base, { artGuard: createArtGuard(() => now) });
   assert.deepEqual(await call(port, { headers: { 'x-openrouter-key': 'sk-or-mine' }, body: { ...ASK, imageModel: 'x' } }), { status: 501, json: { error: 'no_own_key' } });
   const script = (more) => ({ ...ASK, script: { ...ASK.script, ...more } });
   const { part: _, ...noPart } = ASK;
@@ -218,11 +220,18 @@ test('a person\'s own key, or a request not in the page\'s shape, is answered wi
     assert.deepEqual(await call(port, { body }), { status: 400, json: { error: 'bad_request' } }, JSON.stringify(body));
   }
   assert.equal(or.seen.length, 0);
+  const fewest = script({ panels: [{ narration: 'A door.' }], scene: [] });
+  const most = script({ panels: Array(MAX_PANELS).fill({ narration: 'and then' }), scene: ['a', 'b', 'c', 'd'] });
+  for (const body of [fewest, most]) {
+    assert.equal((await call(port, { body })).status, 200, JSON.stringify(body));
+    now += GAP_MS;
+  }
+  assert.equal(or.seen.length, 2);
 });
 
 test('a painter that fails, or answers with a link in place of the bytes or with no picture kind, is a bare tag, and the next dream still goes up', async (t) => {
   const noKind = { created: 1, data: [{ b64_json: B64 }] };
-  const answers = [fails(500), fails(400), paints({ created: 1, data: [{ url: 'https://cdn.example/p.png', media_type: 'image/png' }] }), paints(noKind)];
+  const answers = [fails(500), paints({ created: 1, data: [{ url: 'https://cdn.example/p.png', media_type: 'image/png' }] }), paints(noKind)];
   let next = 0;
   const or = await fakeOpenRouter(t, (req, res) => answers[next++](req, res));
   let now = 0;

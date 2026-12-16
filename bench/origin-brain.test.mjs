@@ -224,7 +224,7 @@ test('a refusal from OpenRouter reaches the page as a bare tag, never its wordin
 const EAR_SLUG = EAR.model;
 const earBody = (model = EAR_SLUG) => ({ ...EAR, model });
 
-test('a refused call that carries a sound clip is a plain-text 503, so the page counts the ear as deaf; a busy or failing one stays JSON', async (t) => {
+test('a refused call that carries a sound clip is a plain-text 503, so the page counts the ear as deaf; a refused picture, or a busy or failing ear, stays JSON', async (t) => {
   let status;
   const { port } = await rig(t, (req, res) => {
     res.writeHead(status, { 'content-type': 'application/json' });
@@ -237,12 +237,18 @@ test('a refused call that carries a sound clip is a plain-text 503, so the page 
     assert.match(res.headers['content-type'], /^text\/plain/, why);
     assert.throws(() => JSON.parse(res.text), why); // the page's r.json() fails: a strike, and a listen row with skip "err"
   }
-  // These clear on their own. As JSON they give an empty name and no strike (next.html:8732), so two
-  // of them do not turn the ear off until the page reloads (:8714).
-  for (const [upstream, answered] of [[429, [429, '{"error":"brain_busy"}']], [500, [500, '{"error":"brain_down"}']]]) {
+  // A refused picture turn (next.html:12909) stays brain_refused, so the page asks again without it.
+  const picture = { ...EAR, messages: [{ role: 'user', content: [{ type: 'text', text: 'What is this?' }, { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,AA' } }] }] };
+  // A busy or failing ear clears on its own. As JSON it gives an empty name and no strike
+  // (next.html:8732), so two of them do not turn the ear off until the page reloads (:8714).
+  for (const [why, body, upstream, answered] of [
+    ['picture', picture, 400, [502, '{"error":"brain_refused"}']],
+    ['busy', earBody(), 429, [429, '{"error":"brain_busy"}']],
+    ['down', earBody(), 500, [500, '{"error":"brain_down"}']],
+  ]) {
     status = upstream;
-    const res = await post(port, earBody());
-    assert.deepEqual([res.status, res.text], answered, String(upstream));
+    const res = await post(port, body);
+    assert.deepEqual([res.status, res.text], answered, why);
   }
 });
 
