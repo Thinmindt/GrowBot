@@ -7,7 +7,7 @@ import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { TAGS, OPENROUTER_BASE, errorFor, upstreamBody, callBrain } from './origin-brain.mjs';
 import { CONFIG_SLUG } from './origin-server.mjs';
-import { capture } from './openrouter-capture.mjs';
+import { capture, EAR } from './openrouter-capture.mjs';
 
 const PAGE = fs.readFileSync(fileURLToPath(new URL('../app/v3/next.html', import.meta.url)), 'utf8');
 const MAP = JSON.parse(fs.readFileSync(fileURLToPath(new URL('./origin-brain-map.json', import.meta.url)), 'utf8'));
@@ -54,9 +54,19 @@ test('every listed slug is seeded by the page, recorded or catalogued with reaso
   assert.deepEqual(unsafeSlugs(map, seed), ['x/unseeded', 'x/none']);
 });
 
-test('the shipped list has the slug the page\'s ears ask for', () => {
-  const ears = PAGE.match(/var body=\{model:"([^"]+)",max_tokens:/)[1]; // next.html:8668, sent with no reasoning field
-  assert.ok(Object.hasOwn(MAP, ears), ears);
+// The page's ear call (next.html:8668-8670), read in its own form: the slug, the token limit when it
+// is not asked about music, no reasoning, a text part and the clip as a wav.
+const EAR_CALL = /var body=\{model:"([^"]+)",max_tokens:\/\*MUSIC-DESC\{\*\/[^/]*\/\*\}MUSIC-DESC\*\/(\d+),messages:\[\{role:"user",content:\[ *(?:\/\/[^\n]*)?\n\s*\{type:"text",text:prompt\},\n\s*\{type:"input_audio",input_audio:\{data:[^,]*,format:"wav"\}\}\]\}\]\};/;
+
+test('the capture\'s ear call is the page\'s, and the list has its slug', () => {
+  const page = PAGE.match(EAR_CALL);
+  assert.ok(page, 'the page builds its ear call in another form');
+  // A part added on the line that holds the comment is another form too.
+  assert.equal(PAGE.replace('content:[   // NO reasoning', 'content:[{type:"text",text:SYS},   // NO reasoning').match(EAR_CALL), null);
+  assert.deepEqual([EAR.model, EAR.max_tokens], [page[1], Number(page[2])]);
+  assert.deepEqual(Object.keys(EAR).sort(), ['max_tokens', 'messages', 'model']);
+  assert.deepEqual(EAR.messages[0].content.map((part) => part.input_audio?.format ?? part.type), ['text', 'wav']);
+  assert.ok(Object.hasOwn(MAP, EAR.model), EAR.model);
 });
 
 // The page's own patterns, each read from the line that holds it, so a change to the page fails here.
@@ -210,6 +220,38 @@ test('a refusal from OpenRouter reaches the page as a bare tag, never its wordin
   assert.equal(notes[0].up, 400); // the upstream status goes to the log line only
 });
 
+// The ear's body (next.html:8668-8670), as the capture sends it: no reasoning, a text part and a wav part.
+const EAR_SLUG = EAR.model;
+const earBody = (model = EAR_SLUG) => ({ ...EAR, model });
+
+test('a refused call that carries a sound clip is a plain-text 503, so the page counts the ear as deaf; a refused picture, or a busy or failing ear, stays JSON', async (t) => {
+  let status;
+  const { port } = await rig(t, (req, res) => {
+    res.writeHead(status, { 'content-type': 'application/json' });
+    res.end('{"error":{"message":"audio input is not supported"}}');
+  }, { map: { [EAR_SLUG]: {} } });
+  for (const [why, model, upstream] of [['refused', EAR_SLUG, 400], ['unlisted', 'x/deaf', 200]]) {
+    status = upstream;
+    const res = await post(port, earBody(model));
+    assert.equal(res.status, 503, why);
+    assert.match(res.headers['content-type'], /^text\/plain/, why);
+    assert.throws(() => JSON.parse(res.text), why); // the page's r.json() fails: a strike, and a listen row with skip "err"
+  }
+  // A refused picture turn (next.html:12909) stays brain_refused, so the page asks again without it.
+  const picture = { ...EAR, messages: [{ role: 'user', content: [{ type: 'text', text: 'What is this?' }, { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,AA' } }] }] };
+  // A busy or failing ear clears on its own. As JSON it gives an empty name and no strike
+  // (next.html:8732), so two of them do not turn the ear off until the page reloads (:8714).
+  for (const [why, body, upstream, answered] of [
+    ['picture', picture, 400, [502, '{"error":"brain_refused"}']],
+    ['busy', earBody(), 429, [429, '{"error":"brain_busy"}']],
+    ['down', earBody(), 500, [500, '{"error":"brain_down"}']],
+  ]) {
+    status = upstream;
+    const res = await post(port, body);
+    assert.deepEqual([res.status, res.text], answered, why);
+  }
+});
+
 test('a bad key, no credits or the key\'s own limit (401, 402, 403) each reach the page as exactly 500 brain_down', async (t) => {
   let status;
   const { port, notes } = await rig(t, (req, res) => {
@@ -244,15 +286,18 @@ test('a provider that is not an object is 500 brain_setup, and nothing is sent',
   assert.equal(seen.length, 0);
 });
 
-test('OpenRouter out of reach is 500 brain_down', async (t) => {
+test('OpenRouter out of reach is 500 brain_down, for the ear too', async (t) => {
   const front = http.createServer(async (req, res) => {
-    for await (const c of req);
-    callBrain(res, JSON.stringify(pageBody()), { map: { 'google/gemini-3.8-flash': {} }, base: 'http://127.0.0.1:9/api/v1', key: 'k', note: {} });
+    let raw = '';
+    for await (const c of req) raw += c;
+    callBrain(res, raw, { map: { 'google/gemini-3.8-flash': {}, [EAR_SLUG]: {} }, base: 'http://127.0.0.1:9/api/v1', key: 'k', note: {} });
   });
   await new Promise((r) => front.listen(0, '127.0.0.1', r));
   t.after(() => front.close());
-  const res = await post(front.address().port, '');
-  assert.deepEqual([res.status, res.text], [500, '{"error":"brain_down"}']);
+  for (const body of [pageBody(), earBody()]) {
+    const res = await post(front.address().port, body);
+    assert.deepEqual([res.status, res.text], [500, '{"error":"brain_down"}'], body.model);
+  }
 });
 
 test('a stream is passed on as it arrives, frame by frame', async (t) => {
@@ -292,12 +337,15 @@ test('when the phone gives up, the call to OpenRouter is dropped', async (t) => 
 });
 
 // What the page reads of OpenRouter's answers, pinned on a capture (bench/openrouter-capture.mjs):
-// both answered 200; content, which must not be empty (an empty reply is a failed turn,
-// next.html:7801-7809), finish_reason and usage (:6937-6942); and for the stream the data lines,
-// delta.content and the end marker (:7922-7924).
-function assertPageReads({ date, buffered, stream }) {
+// all three answered 200; content, which must not be empty (an empty reply is a failed turn,
+// next.html:7801-7809), finish_reason and usage (:6937-6942); for the stream the data lines,
+// delta.content and the end marker (:7922-7924); and for the ear the name and its cost (:8679-8681).
+function assertPageReads({ date, buffered, stream, ear }) {
   assert.match(date, /^\d{4}-\d{2}-\d{2}$/);
-  assert.deepEqual([buffered.status, stream.status], [200, 200]);
+  assert.deepEqual([buffered.status, stream.status, ear.status], [200, 200, 200]);
+  const heard = JSON.parse(ear.text);
+  assert.ok(typeof heard.choices[0].message.content === 'string' && heard.choices[0].message.content.trim(), 'the ear named nothing');
+  assert.equal(typeof heard.usage.cost, 'number', 'ear cost');
   const { choices, usage } = JSON.parse(buffered.text);
   assert.ok(typeof choices[0].message.content === 'string' && choices[0].message.content, 'empty reply');
   assert.equal(typeof choices[0].finish_reason, 'string');
@@ -323,7 +371,7 @@ const BUFFERED = (content) =>
   });
 const STREAM = [': OPENROUTER PROCESSING', 'data: {"choices":[{"delta":{"content":"{\\"say\\":"}}]}', 'data: {"choices":[{"delta":{"content":"\\"hi\\"}"},"finish_reason":"stop"}]}', 'data: [DONE]', ''].join('\n\n');
 
-test('the capture sends the spoken turn as the origin does and records what the pin reads', async (t) => {
+test('the capture sends the spoken turn and the ear\'s clip as the origin does and records what the pin reads', async (t) => {
   const seen = [];
   const or = http.createServer(async (req, res) => {
     let text = '';
@@ -331,7 +379,7 @@ test('the capture sends the spoken turn as the origin does and records what the 
     const body = JSON.parse(text);
     seen.push({ path: req.url, auth: req.headers.authorization, body });
     res.writeHead(200, { 'content-type': body.stream ? 'text/event-stream' : 'application/json' });
-    res.end(body.stream ? STREAM : BUFFERED('{"say":"hello there friend"}'));
+    res.end(body.stream ? STREAM : BUFFERED(body.model === EAR.model ? 'a steady electronic beep' : '{"say":"hello there friend"}'));
   });
   await new Promise((r) => or.listen(0, '127.0.0.1', r));
   t.after(() => or.close());
@@ -342,10 +390,15 @@ test('the capture sends the spoken turn as the origin does and records what the 
   assert.deepEqual(seen.map((s) => [s.path, s.auth, s.body.model, s.body.stream]), [
     ['/api/v1/chat/completions', 'Bearer test-key', CONFIG_SLUG, undefined],
     ['/api/v1/chat/completions', 'Bearer test-key', CONFIG_SLUG, true],
+    ['/api/v1/chat/completions', 'Bearer test-key', EAR_SLUG, undefined],
   ]);
-  assert.deepEqual(seen[0].body.provider, { data_collection: 'deny', zdr: true });
+  for (const s of seen) assert.deepEqual(s.body.provider, { data_collection: 'deny', zdr: true });
+  // The ear's call as the page makes it: no reasoning, and the clip as a wav.
+  assert.deepEqual([seen[2].body.reasoning, seen[2].body.messages], [undefined, EAR.messages]);
+  assert.equal(Buffer.from(EAR.messages[0].content[1].input_audio.data, 'base64').subarray(0, 4).toString(), 'RIFF');
 
-  // A capture the page could not use fails the pin: an empty reply, or an answer that is not a 200.
+  // A capture the page could not use fails the pin: an empty reply or name, or an answer that is not a 200.
   assert.throws(() => assertPageReads({ ...record, buffered: { status: 200, text: BUFFERED('') } }), /empty reply/);
+  assert.throws(() => assertPageReads({ ...record, ear: { status: 200, text: BUFFERED('') } }), /named nothing/);
   assert.throws(() => assertPageReads({ ...record, buffered: { status: 402, text: '{"error":{"code":402}}' } }), /200/);
 });

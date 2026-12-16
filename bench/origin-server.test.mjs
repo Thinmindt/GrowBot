@@ -53,11 +53,20 @@ test('run from the command line, it refuses a localhost origin or no OPENROUTER_
   const [noKeyCode] = await once(noKey, 'close'); // 'close', not 'exit': stderr may still be unread at exit
   assert.deepEqual([noKeyCode, said], [1, 'not starting: OPENROUTER_API_KEY is not set\n']);
 
-  const child = spawn(process.execPath, [SERVER], { env: { ...env, ORIGIN_URL: ORIGIN } });
-  t.after(() => child.kill());
-  const [line] = await once(child.stdout, 'data');
-  const port = Number(String(line).match(/^creature origin on 127\.0\.0\.1:(\d+) for https:\/\/box\.example\.ts\.net:8443/)[1]);
-  assert.equal((await request(port, { path: '/api/config' })).status, 200);
+  // Its first lines: where it listens, and the painter.
+  const start = async (more) => {
+    const proc = spawn(process.execPath, [SERVER], { env: { ...env, ORIGIN_URL: ORIGIN, ...more } });
+    t.after(() => proc.kill());
+    let out = '';
+    proc.stdout.on('data', (c) => (out += c)); // kept reading: the server logs each request there
+    while (!/dream pictures: .*\n/.test(out)) await once(proc.stdout, 'data');
+    return [Number(out.match(/^creature origin on 127\.0\.0\.1:(\d+) for https:\/\/box\.example\.ts\.net:8443/)[1]), out.match(/dream pictures: (.*)\n/)[1]];
+  };
+  // With no DREAM_ART_PAINTER, the environment's default painter is on; DREAM_ART_PAINTER=off turns it off.
+  const [port, painter] = await start({});
+  assert.deepEqual([painter, JSON.parse((await request(port, { path: '/api/config' })).text).da], ['google/gemini-3.1-flash-image', 1]);
+  const [offPort, offPainter] = await start({ DREAM_ART_PAINTER: 'off' });
+  assert.deepEqual([offPainter, JSON.parse((await request(offPort, { path: '/api/config' })).text).da], ['off', 0]);
 });
 
 test('the guard: the right Host, and the origin\'s own Origin on every write and on any read that names one', () => {
@@ -76,7 +85,7 @@ test('the guard: the right Host, and the origin\'s own Origin on every write and
 });
 
 test('the config answer has exactly the eight keys, with a nonzero updatedAt', () => {
-  assert.deepEqual(configAnswer(1765500000000),{ ok: true, fast: CONFIG_SLUG, active: CONFIG_SLUG, dream: CONFIG_SLUG, fallback: CONFIG_SLUG, fe: 0, da: 0, updatedAt: 1765500000000 });
+  assert.deepEqual(configAnswer(1765500000000, null), { ok: true, fast: CONFIG_SLUG, active: CONFIG_SLUG, dream: CONFIG_SLUG, fallback: CONFIG_SLUG, fe: 0, da: 0, updatedAt: 1765500000000 });
 });
 
 async function start(t, more = {}) {
@@ -156,7 +165,7 @@ test('the fixed answers', async (t) => {
   assert.deepEqual(JSON.parse((await request(port, { path: '/api/device' })).text), { ok: true, hasPass: true });
   assert.equal((await request(port, write('POST', '/api/hit', '{}'))).status, 204);
   assert.equal((await request(port, write('POST', '/api/ev', '{}'))).status, 204);
-  for (const p of ['/api/models', '/api/llm?target=deepinfra-audio', '/api/llm?target=openrouter-audio', '/api/fish-tts', '/api/gallery?type=policy', '/api/redeem', '/api/transfer', '/api/feedback', '/api/dream-art']) {
+  for (const p of ['/api/models', '/api/llm?target=deepinfra-audio', '/api/llm?target=openrouter-audio', '/api/fish-tts', '/api/gallery?type=policy', '/api/redeem', '/api/transfer', '/api/feedback']) {
     const res = await request(port, write('POST', p, '{}'));
     assert.deepEqual([res.status, res.text], [501, '{"error":"not_here"}'], p);
   }

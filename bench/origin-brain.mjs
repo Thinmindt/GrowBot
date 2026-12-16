@@ -35,17 +35,32 @@ export function errorFor(upstreamStatus) {
   return { status: 500, tag: 'brain_down' };
 }
 
+// No training on what is sent, and only providers that keep none of it. Forced on every call to
+// OpenRouter: the brain's, the ear's and the dream pictures'.
+export const PRIVACY = { data_collection: 'deny', zdr: true };
+
 // The listed keys, as the page sent them (a key it left out is undefined and JSON drops it), with
 // the page's provider routing kept and the two privacy fields forced over it. A list entry's
 // `effort` goes up in place of the page's reasoning off, which some models refuse.
 export function upstreamBody(body, entry) {
   const out = Object.fromEntries(BODY_KEYS.map((k) => [k, body[k]]));
   if (entry?.effort && body.reasoning?.enabled === false) out.reasoning = { effort: entry.effort };
-  out.provider = { ...body.provider, data_collection: 'deny', zdr: true };
+  out.provider = { ...body.provider, ...PRIVACY };
   return out;
 }
 
-function answer(res, status, tag) {
+// The ear's call carries a sound clip. A JSON error gives the ear an empty name and no strike
+// (app/v3/next.html:8732), so a refused clip (a slug not on the list, or OpenRouter refusing it)
+// would leave the ear deaf with no sign. A refusal is a plain-text 503 instead, which the page counts
+// as a strike and logs as a `listen` row with `skip: "err"` (:8729). Two strikes turn the ear off
+// until the page reloads (:8714), so a busy or failing OpenRouter, which clears on its own, stays JSON.
+const isEar = (body) => body.messages.some((m) => Array.isArray(m.content) && m.content.some((part) => part.type === 'input_audio'));
+
+function answer(res, status, tag, ear) {
+  if (ear) {
+    res.writeHead(503, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+    return res.end(tag);
+  }
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
   res.end(JSON.stringify({ error: tag }));
 }
@@ -58,9 +73,10 @@ export async function callBrain(res, raw, { stream, map, base, key, note }) {
   } catch {
     return answer(res, 500, 'brain_setup');
   }
+  const ear = isEar(body);
   const provider = body.provider ?? {};
   if (!Object.hasOwn(map, body.model) || !key || typeof provider !== 'object' || Array.isArray(provider)) {
-    return answer(res, 500, 'brain_setup');
+    return answer(res, 500, 'brain_setup', ear);
   }
 
   // When the phone gives up, so does the call to OpenRouter.
@@ -81,7 +97,7 @@ export async function callBrain(res, raw, { stream, map, base, key, note }) {
   if (!up.ok) {
     await up.body.cancel(); // frees the connection
     const { status, tag } = errorFor(up.status);
-    return answer(res, status, tag);
+    return answer(res, status, tag, ear && tag === 'brain_refused');
   }
   res.writeHead(
     200,
