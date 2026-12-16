@@ -25,8 +25,10 @@ fails until it is back.
 
 - `v3/next.html:3309`, the empty-answer rule in `heardText`, no longer toasts "…didn't catch that". An empty answer,
   or one that was only sound labels such as `*thud*` (stripped at `:3279`, whose comment now says so), is the ear
-  finding no speech, so it is dropped quietly, the same way the page's no-speech gate drops a clip (`:3164`). The
-  `_heardDrop("empty")` log stays. The other "…didn't catch that" rules in `heardText` are unchanged. Added 2026-12-16.
+  finding no speech, so it is dropped quietly, the same way the page's no-speech gate (`_sttGate`, `:3163`) drops a clip. The
+  `_heardDrop("empty")` log stays. The other "…didn't catch that" rules in `heardText` are unchanged, and so are the
+  checks that refuse a clip before the ear is asked (an empty recording `:3104`, too short `:8872` and `:9466`,
+  unvoiced `:8903`), which still toast. Added 2026-12-16.
 
 ## Changes since the 2026-11-27 copy
 

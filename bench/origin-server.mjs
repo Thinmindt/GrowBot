@@ -2,7 +2,7 @@
 /**
  * The creature origin (zero dependencies, Node 18+).
  *
- * Serves GrowBot's page (app/, unchanged) from an origin the operator holds, so a creature's
+ * Serves GrowBot's page (app/, with the one fork edit app/README.md lists) from an origin the operator holds, so a creature's
  * page, journal and brain run on this computer instead of growbot.dev. It listens on 127.0.0.1
  * only and sits behind `tailscale serve` on its own HTTPS port (never Funnel). It answers the
  * page's /api calls: fixed answers for config and device, the journal and episodes store
