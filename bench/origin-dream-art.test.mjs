@@ -45,8 +45,10 @@ test("the stand-in takes exactly what the page's _paint sends and reads", () => 
 });
 
 test('the route takes the shapes and the most sentences and scene words the page sends', () => {
+  // Every entry in the page's form, ['w:h', ratio], or the test fails rather than skip it.
   const shapes = PAGE.match(/\nexport const DREAM_ART_ASPECTS = \[(.*)\];\n/)[1];
-  assert.deepEqual([...shapes.matchAll(/\['([\d:]+)', /g)].map((m) => m[1]), ASPECTS);
+  const entries = shapes.split(/(?<=\]), (?=\[)/);
+  assert.deepEqual(entries.map((entry) => entry.match(/^\['(\d+:\d+)', [\d /]+\]$/)?.[1]), ASPECTS);
   assert.equal(Number(PAGE.match(/const L = Array\.isArray\(lines\) \? .*\.slice\(0, (\d+)\) : \[\];/)[1]), MAX_PANELS);
   assert.equal(Number(PAGE.match(/const scene = Array\.isArray\(o\.scene\) \? .*\.slice\(0, (\d+)\) : \[\];/)[1]), MAX_SCENE);
 });
