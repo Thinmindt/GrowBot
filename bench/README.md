@@ -273,6 +273,30 @@ The page needs `/` and `/move` at the root, which is why it has a port of its ow
 origin, so the address is the creature's home: changing the name or the port later means copying the
 creature again.
 
+**The ear** at `WHISPER_URL` is [whisper.cpp](https://github.com/ggml-org/whisper.cpp)'s server at commit
+`c331e9ca30b539cb5104150cabd654b6d6cd011c`, built with CUDA and run on the GPU with `ggml-medium.en.bin`.
+Under WSL the CUDA toolkit comes from NVIDIA's WSL-Ubuntu repository (toolkit 13.3 here), with no Linux display
+driver: the card is reached through the Windows driver. medium.en is the biggest model that answered a clip of
+digital silence with `[BLANK_AUDIO]` and a `no_speech_prob` above the page's 0.6 gate (`app/v3/next.html:3164`);
+large-v3 and large-v3-turbo heard the same clip as " Thank you.". On an RTX 4070 Ti it answered a 3.7 s spoken
+clip through the origin in about 0.2 s (1.4 s from a cold start) and held about 3.6 GB of the card. At this
+commit the segments carry `no_speech_prob`, `avg_logprob`, `start` and `end`, but no `compression_ratio`, so the
+page logs `cr` as null.
+
+```bash
+git clone https://github.com/ggml-org/whisper.cpp && cd whisper.cpp
+git checkout c331e9ca30b539cb5104150cabd654b6d6cd011c
+bash models/download-ggml-model.sh medium.en
+cmake -B build-cuda -DGGML_CUDA=1 -DCMAKE_CUDA_ARCHITECTURES=89
+cmake --build build-cuda -j --config Release --target whisper-server
+build-cuda/bin/whisper-server -m models/ggml-medium.en.bin --host 127.0.0.1 --port 8178 -t 8 -fa
+```
+
+The CPU build is the way back: built the same way without `-DGGML_CUDA=1`, into `build/`, with `small.en`
+(about 3 s a clip on 8 CPU threads), the last line becomes
+`build/bin/whisper-server -m models/ggml-small.en.bin --host 127.0.0.1 --port 8178 -t 8 -fa`. Leave
+`--convert` off: it writes each clip to a temporary file.
+
 **What it serves.** `/` and `/move` are `app/v3/next.html`. Any other path is looked up, query
 dropped, in `app/` and then in the third-party folder, laid out by site path (`v3/mespeak.js`,
 `v2/en-us.json`, `vendor/mediapipe/...`, `fonts/departure-mono.woff2`; see `app/README.md` for each
