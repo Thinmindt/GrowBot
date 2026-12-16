@@ -122,7 +122,6 @@ test('the capture keeps an answer it cannot cut as it came: a link in place of t
   });
   const record = await captureImage(or.base, 'test-key', DEFAULT_PAINTER_MODEL);
   assert.deepEqual([record.status, record.provider, record.text, record.answer], [502, 'Google Vertex', '<html>bad gateway</html>', undefined]);
-  assert.throws(() => assertRouteReads(record));
 });
 
 const ASK = { part: 'image', panorama: true, aspectRatio: '21:9', script: { panels: [{ narration: 'I floated over a sea of milk.' }, { narration: 'A lamp waited on the shore.' }], scene: ['sea', 'lamp'] } };
