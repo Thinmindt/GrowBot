@@ -1,12 +1,12 @@
 # app: browser code from growbot.dev (read-only)
 
-A copy of browser code that growbot.dev serves, taken on 2026-12-01 from commit `479ddaab` of the private GrowBot repo (build `5JmzhCaJ7ask`), the build deployed and live that day. 62 of the 67 files copied here match growbot.dev byte for byte. The other five are listed under "Edited comments" below. It is here so you can read how the app works and borrow pieces of it. Paths match the site: `app/v3/visual-memory.js` is [growbot.dev/v3/visual-memory.js](https://growbot.dev/v3/visual-memory.js).
+A copy of browser code that growbot.dev serves, taken on 2026-12-01 from commit `479ddaab` of the private GrowBot repo (build `5JmzhCaJ7ask`), the build deployed and live that day. 62 of the 67 files copied here match growbot.dev byte for byte. The other five are listed under "Edited comments" below, and `v3/next.html` also carries one code edit of this fork's own, under "Edited code". It is here so you can read how the app works and borrow pieces of it. Paths match the site: `app/v3/visual-memory.js` is [growbot.dev/v3/visual-memory.js](https://growbot.dev/v3/visual-memory.js).
 
 Testers' names, session ids, device ids and internal paths were taken out of the comments on the live site itself on 2026-10-13. No code logic changed.
 
 ## Edited comments
 
-Newer comments in five files named testers or pointed at internal notes. In this copy I swapped only that comment text for "a tester", "another tester", "a Discord user", "internal notes", "the safety notes" or "the brand reference". No code changed, so these five files differ from growbot.dev in those comment lines only.
+Newer comments in five files named testers or pointed at internal notes. In this copy I swapped only that comment text for "a tester", "another tester", "a Discord user", "internal notes", "the safety notes" or "the brand reference". No code changed, so these five files differ from growbot.dev in those comment lines only, apart from the one edit under "Edited code".
 
 | file | sha256 of the growbot.dev original | lines | what was taken out |
 |---|---|---|---|
@@ -16,6 +16,17 @@ Newer comments in five files named testers or pointed at internal notes. In this
 | `v3/soul.js` | `48d6ae3e42583585c869427c2407435f51453f0af1bebaf74ef1763cacf3c79f` | 53 | an internal file path |
 | `v3/bodyvoice.js` | `f7736058e7198ac2f6451e09f9d76117bff08d8ae1141b31e65608e953754a12` | 3, 4 | internal file paths |
 | `gb-attr.js` | `fe14b45ccc42bee39cc2931807058425efd18171cd25ccd4011358d9e0f69b04` | 17 | an internal file path |
+
+## Edited code
+
+One change of this fork's own, so it reaches only the page the bench origin serves (`bench/origin-server.mjs`), never
+growbot.dev. A new copy of `v3/next.html` from growbot.dev drops it; make it again, and `bench/page-hearing.test.mjs`
+fails until it is back.
+
+- `v3/next.html:3309`, the empty-answer rule in `heardText`, no longer toasts "…didn't catch that". An empty answer,
+  or one that was only sound labels such as `*thud*` (stripped at `:3279`, whose comment now says so), is the ear
+  finding no speech, so it is dropped quietly, the same way the page's no-speech gate drops a clip (`:3164`). The
+  `_heardDrop("empty")` log stays. The other "…didn't catch that" rules in `heardText` are unchanged. Added 2026-12-16.
 
 ## Changes since the 2026-11-27 copy
 
