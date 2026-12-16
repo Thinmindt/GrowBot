@@ -45,7 +45,16 @@ export function upstreamBody(body, entry) {
   return out;
 }
 
-function answer(res, status, tag) {
+// The ear's call carries a sound clip. A JSON error leaves the ear deaf with no sign on the phone (an
+// empty name, app/v3/next.html:8732), so its errors are a plain-text 503, which the page counts as a
+// strike and logs as a `listen` row with `skip: "err"` (:8729).
+const isEar = (body) => body.messages.some((m) => Array.isArray(m.content) && m.content.some((part) => part.type === 'input_audio'));
+
+function answer(res, status, tag, ear) {
+  if (ear) {
+    res.writeHead(503, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+    return res.end(tag);
+  }
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
   res.end(JSON.stringify({ error: tag }));
 }
@@ -58,9 +67,10 @@ export async function callBrain(res, raw, { stream, map, base, key, note }) {
   } catch {
     return answer(res, 500, 'brain_setup');
   }
+  const ear = isEar(body);
   const provider = body.provider ?? {};
   if (!Object.hasOwn(map, body.model) || !key || typeof provider !== 'object' || Array.isArray(provider)) {
-    return answer(res, 500, 'brain_setup');
+    return answer(res, 500, 'brain_setup', ear);
   }
 
   // When the phone gives up, so does the call to OpenRouter.
@@ -75,13 +85,13 @@ export async function callBrain(res, raw, { stream, map, base, key, note }) {
       signal: ctl.signal,
     });
   } catch {
-    return answer(res, 500, 'brain_down');
+    return answer(res, 500, 'brain_down', ear);
   }
   note.up = up.status;
   if (!up.ok) {
     await up.body.cancel(); // frees the connection
     const { status, tag } = errorFor(up.status);
-    return answer(res, status, tag);
+    return answer(res, status, tag, ear);
   }
   res.writeHead(
     200,

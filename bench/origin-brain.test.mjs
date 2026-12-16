@@ -210,6 +210,24 @@ test('a refusal from OpenRouter reaches the page as a bare tag, never its wordin
   assert.equal(notes[0].up, 400); // the upstream status goes to the log line only
 });
 
+test('an error on a call that carries a sound clip is a plain-text 503, so the page counts the ear as deaf', async (t) => {
+  let status;
+  const { port } = await rig(t, (req, res) => {
+    res.writeHead(status, { 'content-type': 'application/json' });
+    res.end('{"error":{"message":"audio input is not supported"}}');
+  }, { map: { 'google/gemini-3.7-flash': {} } });
+  // The ear's body (next.html:8668-8670): no reasoning, a text part and a wav part.
+  const content = [{ type: 'text', text: 'Name the sound.' }, { type: 'input_audio', input_audio: { data: 'UklGRg==', format: 'wav' } }];
+  const ear = (model) => ({ model, max_tokens: 400, messages: [{ role: 'user', content }] });
+  for (const [why, model, upstream] of [['refused', 'google/gemini-3.7-flash', 400], ['down', 'google/gemini-3.7-flash', 500], ['unlisted', 'x/deaf', 200]]) {
+    status = upstream;
+    const res = await post(port, ear(model));
+    assert.equal(res.status, 503, why);
+    assert.match(res.headers['content-type'], /^text\/plain/, why);
+    assert.throws(() => JSON.parse(res.text), why); // the page's r.json() fails: a strike, and a listen row with skip "err"
+  }
+});
+
 test('a bad key, no credits or the key\'s own limit (401, 402, 403) each reach the page as exactly 500 brain_down', async (t) => {
   let status;
   const { port, notes } = await rig(t, (req, res) => {
