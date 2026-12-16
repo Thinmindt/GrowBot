@@ -5,12 +5,13 @@ import http from 'node:http';
 import fs from 'node:fs';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
-import { TAGS, errorFor, translate, callBrain } from './origin-brain.mjs';
+import { TAGS, OPENROUTER_BASE, errorFor, upstreamBody, callBrain } from './origin-brain.mjs';
 import { CONFIG_SLUG } from './origin-server.mjs';
+import { capture } from './openrouter-capture.mjs';
 
 const PAGE = fs.readFileSync(fileURLToPath(new URL('../app/v3/next.html', import.meta.url)), 'utf8');
 const MAP = JSON.parse(fs.readFileSync(fileURLToPath(new URL('./origin-brain-map.json', import.meta.url)), 'utf8'));
-const ENTRY = { model: 'mm-flash', effort: 'reasoning_effort', responseFormat: 'pass' };
+const CAPTURE = fileURLToPath(new URL('./fixtures/openrouter/capture.json', import.meta.url));
 const MSGS = [{ role: 'user', content: 'hi' }];
 
 // What the page sends (next.html:6596, _mkBody), with a provider pin as it sends for some slugs.
@@ -24,28 +25,38 @@ const pageBody = (more = {}) => ({
   ...more,
 });
 
-test('the body loses its provider pin and gets the map entry\'s model and reasoning setting', () => {
-  assert.deepEqual(translate(pageBody({ stream: true }), ENTRY), {
-    model: 'mm-flash',
-    max_tokens: 256,
-    messages: MSGS,
-    reasoning_effort: 'low',
-    response_format: { type: 'json_object' },
-    stream: true,
-  });
-  const nested = translate(pageBody(), { ...ENTRY, effort: 'reasoning', responseFormat: 'drop' });
-  assert.deepEqual(nested.reasoning, { effort: 'low' });
-  assert.equal('response_format' in nested, false);
-  const dropped = translate(pageBody(), { ...ENTRY, effort: 'drop' });
-  assert.equal('reasoning' in dropped || 'reasoning_effort' in dropped, false);
-  for (const effort of ['reasoning_effort', 'reasoning']) {
-    const off = translate(pageBody({ reasoning: { enabled: false } }), { ...ENTRY, effort });
-    assert.equal('reasoning' in off || 'reasoning_effort' in off, false, effort);
-  }
+test('the shipped list has the slug the config sends', () => {
+  assert.ok(Object.hasOwn(MAP, CONFIG_SLUG));
 });
 
-test('the shipped map knows the slug the config sends', () => {
-  assert.ok(MAP[CONFIG_SLUG].model);
+// A slug is safe with reasoning as the page sends it when the page seeds its effort (so it never
+// sends `reasoning: {enabled: false}` there), when a call with reasoning off was recorded as 200, when
+// OpenRouter's catalogue said on a given date that its reasoning is optional, or when its entry names
+// an effort the origin sends instead of off ("none" is off under another name, so it does not count).
+function unsafeSlugs(map, seed) {
+  const date = (d) => /^\d{4}-\d{2}-\d{2}$/.test(d);
+  const off = (r) => r?.status === 200 && r.reasoning?.enabled === false && date(r.date);
+  const optional = (c) => c?.reasoning === 'optional' && date(c.date);
+  const effort = (e) => typeof e === 'string' && e !== '' && e !== 'none';
+  return Object.keys(map).filter((slug) => {
+    const e = map[slug];
+    return !seed.includes(slug) && !off(e.recorded) && !optional(e.catalogue) && !effort(e.effort);
+  });
+}
+
+test('every listed slug is seeded by the page, recorded or catalogued with reasoning off, or names an effort', () => {
+  const seed = JSON.parse(PAGE.match(/var _seed=(\[[^\]]*\]);/)[1]); // next.html:6971
+  seed.push(PAGE.match(/\/\*GLM-DEFAULT\{\*\/ if\(!o\["([^"]+)"\]\)/)[1]); // the page's other seed, same line
+  assert.deepEqual(unsafeSlugs(MAP, seed), []);
+  const recorded = { status: 200, reasoning: { enabled: false }, date: '2026-12-15' };
+  const catalogue = { reasoning: 'optional', date: '2026-12-15' };
+  const map = { [seed[0]]: {}, 'x/unseeded': {}, 'x/recorded': { recorded }, 'x/catalogue': { catalogue }, 'x/effort': { effort: 'low' }, 'x/none': { effort: 'none' } };
+  assert.deepEqual(unsafeSlugs(map, seed), ['x/unseeded', 'x/none']);
+});
+
+test('the shipped list has the slug the page\'s ears ask for', () => {
+  const ears = PAGE.match(/var body=\{model:"([^"]+)",max_tokens:/)[1]; // next.html:8668, sent with no reasoning field
+  assert.ok(Object.hasOwn(MAP, ears), ears);
 });
 
 // The page's own patterns, each read from the line that holds it, so a change to the page fails here.
@@ -80,27 +91,40 @@ test('no error the adapter gives matches a page pattern it is not meant to', () 
   }
   assert.deepEqual([400, 404, 422].map((s) => errorFor(s).status), [502, 502, 502]); // a refused shape: the picture retry
   assert.deepEqual(errorFor(429), { status: 429, tag: 'brain_busy' }); // eases off, and the stream lane does not retry
-  assert.deepEqual([401, 403, 500, 503].map((s) => errorFor(s).status), [500, 500, 500, 500]);
+  assert.deepEqual([500, 503].map((s) => errorFor(s).status), [500, 500]);
 });
 
-// A stand-in for Mammouth, and a server that hands every request to callBrain.
-async function rig(t, upstream, { key = 'test-key', map = { 'google/gemini-3.8-flash': ENTRY } } = {}) {
+test('the no-training and zero-retention fields are set over whatever provider routing the page sent', () => {
+  const { provider: _, ...plain } = pageBody();
+  assert.deepEqual(upstreamBody(plain).provider, { data_collection: 'deny', zdr: true });
+  // The picture-memory compare's own provider (next.html:7796).
+  assert.deepEqual(upstreamBody(pageBody({ provider: { require_parameters: true, data_collection: 'deny' } })).provider, {
+    require_parameters: true,
+    data_collection: 'deny',
+    zdr: true,
+  });
+  const asked = { order: ['a'], allow_fallbacks: false, ignore: ['b'], require_parameters: true, data_collection: 'allow', zdr: false };
+  assert.deepEqual(upstreamBody(pageBody({ provider: asked })).provider, { ...asked, data_collection: 'deny', zdr: true });
+});
+
+// A stand-in for OpenRouter, and a server that hands every request to callBrain.
+async function rig(t, upstream, { key = 'test-key', map = { 'google/gemini-3.8-flash': {} } } = {}) {
   const seen = [];
-  const mm = http.createServer(async (req, res) => {
+  const or = http.createServer(async (req, res) => {
     let text = '';
     for await (const c of req) text += c;
-    seen.push({ path: req.url, headers: req.headers, body: JSON.parse(text) });
+    seen.push({ method: req.method, path: req.url, headers: req.headers, body: JSON.parse(text) });
     upstream(req, res);
   });
-  await new Promise((r) => mm.listen(0, '127.0.0.1', r));
-  t.after(() => mm.close());
+  await new Promise((r) => or.listen(0, '127.0.0.1', r));
+  t.after(() => or.close());
   const notes = [];
   const front = http.createServer(async (req, res) => {
     let raw = '';
     for await (const c of req) raw += c;
     const note = {};
     notes.push(note);
-    callBrain(res, raw, { stream: req.url === '/stream', map, base: `http://127.0.0.1:${mm.address().port}/v1`, key, note });
+    callBrain(res, raw, { stream: req.url === '/stream', map, base: `http://127.0.0.1:${or.address().port}/api/v1`, key, note });
   });
   await new Promise((r) => front.listen(0, '127.0.0.1', r));
   t.after(() => front.close());
@@ -119,25 +143,63 @@ function post(port, body, { path = '/', headers = {} } = {}) {
   });
 }
 
-test('a buffered call goes to Mammouth with only the key, and its answer comes back as sent', async (t) => {
-  const reply = { choices: [{ message: { content: '{"say":"hi"}' } }], usage: { total_tokens: 9 } };
-  const { port, seen } = await rig(t, (req, res) => {
+const ok = (req, res) => {
+  res.writeHead(200, { 'content-type': 'application/json' });
+  res.end('{}');
+};
+
+test('a buffered and a streamed call reach OpenRouter\'s chat completions with the key and the content type, and none of the page\'s headers', async (t) => {
+  assert.equal(OPENROUTER_BASE, 'https://openrouter.ai/api/v1');
+  const { port, seen } = await rig(t, ok);
+  const pageHeaders = { 'x-pb-device': 'PAGE-1', 'x-openrouter-key': 'PAGE-2', cookie: 'PAGE-3', origin: 'https://PAGE-4', referer: 'https://PAGE-5/', 'user-agent': 'PAGE-6' };
+  await post(port, pageBody(), { headers: pageHeaders });
+  await post(port, pageBody({ stream: true }), { path: '/stream', headers: pageHeaders });
+  // What fetch adds to every request on its own; the adapter's are the other two.
+  const transport = ['accept', 'accept-encoding', 'accept-language', 'connection', 'content-length', 'host', 'sec-fetch-mode', 'user-agent'];
+  for (const s of seen) {
+    assert.deepEqual([s.method, s.path], ['POST', '/api/v1/chat/completions']);
+    assert.deepEqual(Object.keys(s.headers).filter((h) => !transport.includes(h)).sort(), ['authorization', 'content-type']);
+    assert.equal(s.headers.authorization, 'Bearer test-key');
+    assert.equal(s.headers['content-type'], 'application/json');
+    assert.doesNotMatch(JSON.stringify(s.headers), /PAGE-/);
+  }
+  assert.equal(seen.length, 2);
+});
+
+test('only the listed body keys go upstream, each as the page sent it', async (t) => {
+  const { port, seen } = await rig(t, ok);
+  const sent = pageBody({ stream: true, plugins: [{ id: 'web' }], models: ['x/other'], transforms: ['middle-out'] });
+  await post(port, sent, { path: '/stream' });
+  const up = seen[0].body;
+  assert.deepEqual(Object.keys(up).sort(), ['max_tokens', 'messages', 'model', 'provider', 'reasoning', 'response_format', 'stream']);
+  for (const k of ['model', 'max_tokens', 'messages', 'reasoning', 'response_format', 'stream']) assert.deepEqual(up[k], sent[k], k);
+  assert.deepEqual(up.provider, { ...sent.provider, data_collection: 'deny', zdr: true });
+});
+
+test('a listed effort replaces reasoning off and nothing else', async (t) => {
+  const map = { 'x/needs-effort': { effort: 'low' }, 'x/plain': {} };
+  const { port, seen } = await rig(t, ok, { map });
+  const off = { enabled: false };
+  await post(port, pageBody({ model: 'x/needs-effort', reasoning: off })); // a think, or a dream while DREAM_DEEP is off
+  await post(port, pageBody({ model: 'x/needs-effort', reasoning: { effort: 'medium' } })); // an effort the page chose
+  await post(port, pageBody({ model: 'x/plain', reasoning: off }));
+  assert.deepEqual(seen.map((s) => s.body.reasoning), [{ effort: 'low' }, { effort: 'medium' }, off]);
+});
+
+test('a buffered answer comes back as sent, without OpenRouter\'s own headers', async (t) => {
+  const reply = { choices: [{ message: { content: '{"say":"hi"}' }, finish_reason: 'stop' }], usage: { total_tokens: 9, cost: 0.0001 } };
+  const { port } = await rig(t, (req, res) => {
     res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*', 'x-gb-bld': 'abc' });
     res.end(JSON.stringify(reply));
   });
-  const res = await post(port, pageBody(), { headers: { 'x-pb-device': 'tok', 'x-openrouter-key': 'own', cookie: 'c=1', origin: 'https://o' } });
+  const res = await post(port, pageBody());
   assert.equal(res.status, 200);
   assert.deepEqual(JSON.parse(res.text), reply);
   assert.equal(res.headers['access-control-allow-origin'], undefined);
   assert.equal(res.headers['x-gb-bld'], undefined);
-  assert.equal(seen[0].path, '/v1/chat/completions');
-  assert.equal(seen[0].headers.authorization, 'Bearer test-key');
-  for (const h of ['x-pb-device', 'x-openrouter-key', 'cookie', 'origin']) assert.equal(seen[0].headers[h], undefined, h);
-  assert.equal(seen[0].body.model, 'mm-flash');
-  assert.equal(seen[0].body.provider, undefined);
 });
 
-test('a refusal from Mammouth reaches the page as a bare tag, never its wording', async (t) => {
+test('a refusal from OpenRouter reaches the page as a bare tag, never its wording', async (t) => {
   const { port, notes } = await rig(t, (req, res) => {
     res.writeHead(400, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ error: { message: 'Reasoning is mandatory for this endpoint and cannot be disabled' } }));
@@ -148,20 +210,44 @@ test('a refusal from Mammouth reaches the page as a bare tag, never its wording'
   assert.equal(notes[0].up, 400); // the upstream status goes to the log line only
 });
 
-test('an unknown slug, a missing key, or a body that is not JSON is the adapter\'s own fault: 500', async (t) => {
-  const { port, seen } = await rig(t, () => assert.fail('no call'));
-  assert.equal((await post(port, pageBody({ model: 'some/other-model' }))).text, '{"error":"brain_setup"}');
+test('a bad key, no credits or the key\'s own limit (401, 402, 403) each reach the page as exactly 500 brain_down', async (t) => {
+  let status;
+  const { port, notes } = await rig(t, (req, res) => {
+    res.writeHead(status, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ error: { code: status, message: 'Insufficient credits' } }));
+  });
+  for (status of [401, 402, 403]) {
+    const res = await post(port, pageBody());
+    assert.deepEqual([res.status, res.text], [500, '{"error":"brain_down"}'], String(status));
+  }
+  assert.deepEqual(notes.map((n) => n.up), [401, 402, 403]);
+});
+
+test('an unlisted slug, a missing key, or a body that is not JSON is the adapter\'s own fault: 500', async (t) => {
+  const { port, seen } = await rig(t, ok);
+  for (const model of ['some/other-model', 'constructor']) {
+    assert.equal((await post(port, pageBody({ model }))).text, '{"error":"brain_setup"}', model);
+  }
   assert.equal((await post(port, '{')).text, '{"error":"brain_setup"}');
-  const noKey = await rig(t, () => assert.fail('no call'), { key: '' });
+  const noKey = await rig(t, ok, { key: '' });
   const res = await post(noKey.port, pageBody());
   assert.deepEqual([res.status, res.text], [500, '{"error":"brain_setup"}']);
+  assert.deepEqual([seen.length, noKey.seen.length], [0, 0]);
+});
+
+test('a provider that is not an object is 500 brain_setup, and nothing is sent', async (t) => {
+  const { port, seen } = await rig(t, ok);
+  for (const provider of ['Google', ['Google']]) {
+    const res = await post(port, pageBody({ provider }));
+    assert.deepEqual([res.status, res.text], [500, '{"error":"brain_setup"}'], JSON.stringify(provider));
+  }
   assert.equal(seen.length, 0);
 });
 
-test('Mammouth out of reach is 500 brain_down', async (t) => {
+test('OpenRouter out of reach is 500 brain_down', async (t) => {
   const front = http.createServer(async (req, res) => {
     for await (const c of req);
-    callBrain(res, JSON.stringify(pageBody()), { map: { 'google/gemini-3.8-flash': ENTRY }, base: 'http://127.0.0.1:9/v1', key: 'k', note: {} });
+    callBrain(res, JSON.stringify(pageBody()), { map: { 'google/gemini-3.8-flash': {} }, base: 'http://127.0.0.1:9/api/v1', key: 'k', note: {} });
   });
   await new Promise((r) => front.listen(0, '127.0.0.1', r));
   t.after(() => front.close());
@@ -181,7 +267,7 @@ test('a stream is passed on as it arrives, frame by frame', async (t) => {
   });
   assert.equal(res.headers['content-type'], 'text/event-stream');
   assert.equal(res.headers['cache-control'], 'no-cache, no-transform');
-  const [first] = await once(res, 'data'); // arrives while Mammouth is still holding the rest
+  const [first] = await once(res, 'data'); // arrives while OpenRouter is still holding the rest
   assert.match(String(first), /"content":"a"/);
   sendNext();
   let rest = '';
@@ -189,7 +275,7 @@ test('a stream is passed on as it arrives, frame by frame', async (t) => {
   assert.match(rest, /"content":"b"[\s\S]*\[DONE\]/);
 });
 
-test('when the phone gives up, the call to Mammouth is dropped', async (t) => {
+test('when the phone gives up, the call to OpenRouter is dropped', async (t) => {
   let upstreamClosed;
   const closed = new Promise((r) => (upstreamClosed = r));
   const { port } = await rig(t, (req, res) => {
@@ -203,4 +289,63 @@ test('when the phone gives up, the call to Mammouth is dropped', async (t) => {
   await once(res, 'data');
   req.destroy();
   await closed;
+});
+
+// What the page reads of OpenRouter's answers, pinned on a capture (bench/openrouter-capture.mjs):
+// both answered 200; content, which must not be empty (an empty reply is a failed turn,
+// next.html:7801-7809), finish_reason and usage (:6937-6942); and for the stream the data lines,
+// delta.content and the end marker (:7922-7924).
+function assertPageReads({ date, buffered, stream }) {
+  assert.match(date, /^\d{4}-\d{2}-\d{2}$/);
+  assert.deepEqual([buffered.status, stream.status], [200, 200]);
+  const { choices, usage } = JSON.parse(buffered.text);
+  assert.ok(typeof choices[0].message.content === 'string' && choices[0].message.content, 'empty reply');
+  assert.equal(typeof choices[0].finish_reason, 'string');
+  for (const k of ['cost', 'prompt_tokens', 'completion_tokens', 'total_tokens']) assert.equal(typeof usage[k], 'number', k);
+
+  const data = stream.text.split('\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trim());
+  assert.equal(data.at(-1), '[DONE]');
+  const frames = data.slice(0, -1).map((d) => JSON.parse(d));
+  assert.ok(frames.some((f) => typeof f.choices?.[0]?.delta?.content === 'string' && f.choices[0].delta.content));
+}
+
+test('the recorded OpenRouter answers still carry what the page reads', { skip: !fs.existsSync(CAPTURE) && 'no capture yet: see "The contract" in bench/README.md' }, () => {
+  assertPageReads(JSON.parse(fs.readFileSync(CAPTURE, 'utf8')));
+});
+
+// In OpenRouter's shapes, made up for the stand-in: an answer the page can use, and one it cannot.
+const BUFFERED = (content) =>
+  JSON.stringify({
+    id: 'gen-1',
+    provider: 'Google',
+    choices: [{ index: 0, finish_reason: content ? 'stop' : 'length', message: { role: 'assistant', content } }],
+    usage: { prompt_tokens: 20, completion_tokens: 9, total_tokens: 29, cost: 0.00002 },
+  });
+const STREAM = [': OPENROUTER PROCESSING', 'data: {"choices":[{"delta":{"content":"{\\"say\\":"}}]}', 'data: {"choices":[{"delta":{"content":"\\"hi\\"}"},"finish_reason":"stop"}]}', 'data: [DONE]', ''].join('\n\n');
+
+test('the capture sends the spoken turn as the origin does and records what the pin reads', async (t) => {
+  const seen = [];
+  const or = http.createServer(async (req, res) => {
+    let text = '';
+    for await (const c of req) text += c;
+    const body = JSON.parse(text);
+    seen.push({ path: req.url, auth: req.headers.authorization, body });
+    res.writeHead(200, { 'content-type': body.stream ? 'text/event-stream' : 'application/json' });
+    res.end(body.stream ? STREAM : BUFFERED('{"say":"hello there friend"}'));
+  });
+  await new Promise((r) => or.listen(0, '127.0.0.1', r));
+  t.after(() => or.close());
+  const base = `http://127.0.0.1:${or.address().port}/api/v1`;
+
+  const record = await capture(base, 'test-key');
+  assertPageReads(record);
+  assert.deepEqual(seen.map((s) => [s.path, s.auth, s.body.model, s.body.stream]), [
+    ['/api/v1/chat/completions', 'Bearer test-key', CONFIG_SLUG, undefined],
+    ['/api/v1/chat/completions', 'Bearer test-key', CONFIG_SLUG, true],
+  ]);
+  assert.deepEqual(seen[0].body.provider, { data_collection: 'deny', zdr: true });
+
+  // A capture the page could not use fails the pin: an empty reply, or an answer that is not a 200.
+  assert.throws(() => assertPageReads({ ...record, buffered: { status: 200, text: BUFFERED('') } }), /empty reply/);
+  assert.throws(() => assertPageReads({ ...record, buffered: { status: 402, text: '{"error":{"code":402}}' } }), /200/);
 });

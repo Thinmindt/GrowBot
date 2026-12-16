@@ -35,14 +35,23 @@ test('the names it refuses are the ones the page runs unredacted on, read from t
   for (const ending of endings) assert.ok(originRefusal(`https://box${ending}:8443`), ending);
 });
 
-test('run from the command line, it refuses a localhost origin and otherwise listens on 127.0.0.1', async (t) => {
+test('run from the command line, it refuses a localhost origin or no OPENROUTER_API_KEY, and otherwise listens on 127.0.0.1', { timeout: 10000 }, async (t) => {
   const store = fs.mkdtempSync(path.join(os.tmpdir(), 'origin-cli-'));
   t.after(() => fs.rmSync(store, { recursive: true, force: true }));
-  const env = { ORIGIN_PORT: '0', ORIGIN_STORE_DIR: path.join(store, 's') };
+  const base = { ORIGIN_PORT: '0', ORIGIN_STORE_DIR: path.join(store, 's') };
+  const env = { ...base, OPENROUTER_API_KEY: 'k' };
   const refused = spawn(process.execPath, [SERVER], { env: { ...env, ORIGIN_URL: 'https://localhost:8443' } });
   const [code] = await once(refused, 'exit');
   assert.equal(code, 1);
   assert.equal(fs.existsSync(env.ORIGIN_STORE_DIR), false); // refused before the store is made
+
+  // The Mammouth settings an old run line still sets are not read.
+  const noKey = spawn(process.execPath, [SERVER], { env: { ...base, ORIGIN_URL: ORIGIN, MAMMOUTH_KEY: 'k' } });
+  t.after(() => noKey.kill());
+  let said = '';
+  noKey.stderr.on('data', (c) => (said += c));
+  const [noKeyCode] = await once(noKey, 'close'); // 'close', not 'exit': stderr may still be unread at exit
+  assert.deepEqual([noKeyCode, said], [1, 'not starting: OPENROUTER_API_KEY is not set\n']);
 
   const child = spawn(process.execPath, [SERVER], { env: { ...env, ORIGIN_URL: ORIGIN } });
   t.after(() => child.kill());
@@ -270,34 +279,34 @@ test('when the phone gives up on hearing, the call to whisper is dropped', async
 });
 
 test('a stream the phone gives up on still leaves its log line', async (t) => {
-  const mm = http.createServer(async (req, res) => {
+  const upstream = http.createServer(async (req, res) => {
     for await (const c of req);
     res.writeHead(200, { 'content-type': 'text/event-stream' });
     res.write('data: {"choices":[]}\n\n'); // and holds the rest
   });
-  await new Promise((r) => mm.listen(0, '127.0.0.1', r));
+  await new Promise((r) => upstream.listen(0, '127.0.0.1', r));
   t.after(() => {
-    mm.closeAllConnections();
-    mm.close();
+    upstream.closeAllConnections();
+    upstream.close();
   });
-  const brainMap = { [CONFIG_SLUG]: { model: 'm', effort: 'drop', responseFormat: 'drop' } };
-  const { port } = await start(t, { brainMap, mammouthBase: `http://127.0.0.1:${mm.address().port}/v1`, mammouthKey: 'k' });
+  const brainMap = { [CONFIG_SLUG]: {} };
+  const { port } = await start(t, { brainMap, brainBase: `http://127.0.0.1:${upstream.address().port}/v1`, brainKey: 'k' });
   abandon(port, '/api/llm-stream?target=openrouter', JSON.stringify({ model: CONFIG_SLUG, messages: [] }), new Promise(() => {}));
   const logged = () => console.log.mock.calls.map((c) => JSON.parse(c.arguments[0]));
   assert.ok(await until(() => logged().length));
   assert.deepEqual([logged()[0].path, logged()[0].status, logged()[0].up, logged()[0].cut], ['/api/llm-stream', 200, 200, true]);
 });
 
-test('the brain lanes reach Mammouth through the adapter', async (t) => {
-  const mm = http.createServer(async (req, res) => {
+test('the brain lanes reach OpenRouter through the adapter', async (t) => {
+  const upstream = http.createServer(async (req, res) => {
     for await (const c of req);
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end('{"choices":[{"message":{"content":"ok"}}]}');
   });
-  await new Promise((r) => mm.listen(0, '127.0.0.1', r));
-  t.after(() => mm.close());
-  const brainMap = { [CONFIG_SLUG]: { model: 'm', effort: 'drop', responseFormat: 'drop' } };
-  const { port } = await start(t, { brainMap, mammouthBase: `http://127.0.0.1:${mm.address().port}/v1`, mammouthKey: 'k' });
+  await new Promise((r) => upstream.listen(0, '127.0.0.1', r));
+  t.after(() => upstream.close());
+  const brainMap = { [CONFIG_SLUG]: {} };
+  const { port } = await start(t, { brainMap, brainBase: `http://127.0.0.1:${upstream.address().port}/v1`, brainKey: 'k' });
   for (const p of ['/api/llm?target=openrouter', '/api/llm-stream?target=openrouter']) {
     const res = await request(port, write('POST', p, JSON.stringify({ model: CONFIG_SLUG, messages: [] }), { 'content-type': 'application/json' }));
     assert.deepEqual([res.status, res.text], [200, '{"choices":[{"message":{"content":"ok"}}]}'], p);

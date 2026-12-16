@@ -245,19 +245,23 @@ ends in `.local` (`app/v3/next.html:690`). So the server will not start unless `
 and its host name is none of those. Never open the page on the computer at a localhost address,
 either: the server refuses that Host anyway. A tailnet name with a port keeps redaction on.
 
-**Run it.** The key goes to the server's environment alone, never into a file or the shell's
-exported environment: read it into a plain shell variable, hand it to the one command, and unset it
-after.
+**Run it.** The brain runs on the operator's own OpenRouter API key, with credits on the account and
+a spend limit set on the key itself, which is one of the few bounds on what the brain can spend. The
+key lives outside the repository. It goes to the server's environment alone, as `OPENROUTER_API_KEY`,
+never into a file or the shell's exported environment: read it into a plain shell variable, hand it
+to the one command, and unset it after. Without it the server will not start (the old `MAMMOUTH_KEY` is
+not read).
 
 ```bash
 read -rs k
-MAMMOUTH_KEY="$k" ORIGIN_URL=https://<machine>.<tailnet>.ts.net:8443 ORIGIN_PORT=8791 ORIGIN_STORE_DIR=~/growbot-origin-store \
-WHISPER_URL=http://127.0.0.1:8178/inference MAMMOUTH_BASE=https://api.mammouth.ai/v1 node bench/origin-server.mjs
+OPENROUTER_API_KEY="$k" ORIGIN_URL=https://<machine>.<tailnet>.ts.net:8443 ORIGIN_PORT=8791 ORIGIN_STORE_DIR=~/growbot-origin-store \
+WHISPER_URL=http://127.0.0.1:8178/inference node bench/origin-server.mjs
 unset k
 ```
 
 Optional: `ORIGIN_APP_DIR` (default `app/`), `ORIGIN_THIRD_PARTY_DIR` (default `bench/third-party/`,
-git-ignored), `ORIGIN_BRAIN_MAP` (default [origin-brain-map.json](origin-brain-map.json)). Then, on the
+git-ignored), `ORIGIN_BRAIN_MAP` (default [origin-brain-map.json](origin-brain-map.json), the brain's
+list of slugs, below). Then, on the
 computer that runs Tailscale, next to the bench's mapping on 443:
 
 ```bash
@@ -324,31 +328,104 @@ named by an HMAC of it under a random salt, so the key is never written.
 - One write at a time per creature, and the whole folder is capped at 500 MiB (507).
 - A backup of this folder is a copy no forget reaches.
 
-**The brain** ([origin-brain.mjs](origin-brain.mjs)) sends the page's OpenRouter-style calls to
-Mammouth's chat completions. The map names, for each slug the page sends, the Mammouth `model`, how
-to pass the page's reasoning effort (`effort`: `reasoning_effort`, `reasoning` as `{effort}`, or
-`drop`) and whether to keep `response_format` (`responseFormat`: `pass` or `drop`). The model name in
-the shipped map is unconfirmed until Mammouth's model list has been read; to use another model, a GPT
-model on Mammouth for example, point `ORIGIN_BRAIN_MAP` at a copy outside the repository, still keyed
-by `google/gemini-3.8-flash`, the slug the config sends. OpenRouter's
-`provider` field always goes. The request to Mammouth carries only the translated body and the key,
-so none of the page's headers leave the computer, and the call is dropped when the phone gives up.
-Replies and streams pass through as they come. An error never carries Mammouth's wording, only a
-fixed tag:
+**The brain** ([origin-brain.mjs](origin-brain.mjs)) sends the page's brain calls to OpenRouter's
+chat completions as the page wrote them. The address, `https://openrouter.ai/api/v1`, is fixed in the
+code, so the key can go nowhere else. Three limits:
 
-| Mammouth | The page gets | What the page does |
+- **Only listed slugs.** [origin-brain-map.json](origin-brain-map.json) is the list, and any other slug
+  is 500 `brain_setup`, so a `?model=` in the page's address cannot spend the key on a model nobody
+  chose. For a model it does not seed (the `_seed` list and the GLM default, `app/v3/next.html:6971`),
+  the page asks for reasoning off on every think and every dream, and a model that cannot turn
+  reasoning off answers 400, which reaches the page as `brain_refused`, so it never learns. A slug goes
+  on the list only if one of these holds:
+  - the page seeds it;
+  - a call answered 200 with reasoning off: `{"recorded": {"status": 200, "reasoning": {"enabled":
+    false}, "date": "YYYY-MM-DD"}}`;
+  - OpenRouter's catalogue said on that date that its reasoning is optional: `{"catalogue":
+    {"reasoning": "optional", "date": "YYYY-MM-DD"}}`, a weaker word than a recorded call;
+  - the entry names an effort the origin sends in place of reasoning off: `{"effort": "low"}` (not
+    `"none"`, which is off under another name). An effort the page names itself goes up unchanged.
+
+  The tests check the shipped list; a list named by `ORIGIN_BRAIN_MAP` takes the same shape and is not
+  checked. To try a model, put it on the list and open the page with `?model=<slug>`.
+
+  The shipped list. Prices are OpenRouter's per million tokens in and out, read from its catalogue on
+  2026-12-15. None has been called from here yet.
+
+  | Slug | Entry | In / out | Why |
+  |------|-------|----------|-----|
+  | `google/gemini-3.8-flash` | seeded | $0.83 / $4.13 | the page's default |
+  | `google/gemini-3.7-flash` | seeded | $0.75 / $3.75 | the page's ears ask for it by name |
+  | `z-ai/glm-5.3-flash` | seeded | $0.07 / $0.24 | the page's other known brain, the cheapest |
+  | `anthropic/claude-haiku-5.5` | catalogue | $0.10 / $0.50 | small, quick and cheap |
+  | `openai/gpt-5.4-mini` | catalogue | $0.75 / $4.50 | OpenAI's small model |
+  | `openai/gpt-6.1-terra` | catalogue | $1 / $5 | a step up: OpenAI's middle model |
+  | `z-ai/glm-5.4` | `low` | $1.40 / $4.40 | a step up from GLM 5.3 Flash |
+  | `google/gemini-4-hydrogen` | `low` | $1.50 / $7.50 | a step up: Gemini 4, below Neon |
+  | `anthropic/claude-sonnet-5` | catalogue | $2 / $10 | a step up: Claude's middle model |
+  | `google/gemma-4-31b-it` | catalogue | $0.20 / $0.40 | for fun: an open-weights model |
+  | `deepseek/deepseek-v4-flash-vision-exp` | catalogue | $0.22 / $0.65 | for fun: an experimental vision model |
+  | `moonshotai/kimi-k2.6` | catalogue | $0.65 / $3.41 | for fun: a voice of its own, but blind here (below) |
+  | `x-ai/grok-4.20` | catalogue | $1.25 / $2.50 | for fun: a different personality |
+  | `mistralai/mistral-medium-3-5` | catalogue | $1.50 / $7.50 | for fun: served by Mistral's own zero-retention endpoint |
+  | `openai/gpt-6.2-sol` | `low` | $2 / $10 | for fun |
+  | `google/gemini-4-neon` | `low` | $3 / $15 | for fun |
+  | `anthropic/claude-opus-5.5` | `low` | $4 / $20 | for fun |
+  | `openai/gpt-6.3-astra` | `low` | $8 / $40 | for fun: the splurge |
+
+  Each takes pictures and has a zero-retention provider. Kimi K2.6 still sees no pictures here: the page
+  pins its picture turns to Moonshot AI with no fallback (`app/v3/next.html:6597`), Moonshot AI has no
+  zero-retention endpoint, so such a turn is expected to be refused and retried without the picture
+  (untried). The models with `low` cannot turn reasoning off, so every think and dream on them goes up
+  at effort low. At the catalogue's listed price, against the default's price per token, the step-up models cost
+  about one to two and a half times as much, Sol, Neon and Opus two to five times, and Astra about ten
+  times. Several have a pricier zero-retention tier as well (Astra's is twice its standard price), and
+  nothing in the request picks the tier. The catalogue lists no reasoning efforts for Gemma 4, Kimi
+  K2.6 or Grok 4.20; the page's reasoning off goes up to them as sent.
+- **Only listed body keys.** `model`, `max_tokens`, `messages`, `reasoning`, `response_format`,
+  `provider` and `stream` go up, as sent; any other key the page sends stays here.
+- **No training, no retention.** Every call carries `provider.data_collection: "deny"` and
+  `provider.zdr: true`, set over whatever the page sent; its `order`, `allow_fallbacks`, `ignore` and
+  `require_parameters` are kept. A `provider` that is not an object is 500 `brain_setup`. With zero
+  retention, OpenRouter's list (read 2026-12-15) has only Google Vertex for the Gemini slugs. A slug no
+  such provider serves is expected to answer 404 (untried), which the page would see as 502 and the log
+  as `up: 404`.
+
+The request carries only that body, the key and the content type, so none of the page's headers
+leave the computer, and the call is dropped when the phone gives up. Replies and streams pass through
+as they come. An error never carries OpenRouter's wording, only a fixed tag:
+
+| OpenRouter | The page gets | What the page does |
 |---|---|---|
-| unknown slug, no key, a body that is not JSON | 500 `brain_setup` | "brain error"; the stream lane retries buffered once |
+| unlisted slug, no key, a body that is not JSON, a `provider` that is not an object | 500 `brain_setup` | "brain error"; the stream lane retries buffered once |
 | 400, 404, 422 | 502 `brain_refused` | on a turn with a picture, retries once without it |
 | 429 | 429 `brain_busy` | eases off for 15 s |
-| anything else (401 and 403 included), or no answer | 500 `brain_down` | the same |
+| 401 (the key), 402 (no credits), 403 (the key's spend limit), anything else, or no answer | 500 `brain_down` | the same |
 
 Never 400, 401, 402 or 403: the page reads those as its own gates, the credit screen or a refusal at
 the door. The tests run every tag through the page's own error patterns.
 
+**The contract.** One run of the capture records a buffered and a streamed answer from OpenRouter,
+each with its status, sent as the origin sends a spoken turn (two short calls), in
+`fixtures/openrouter/capture.json` with the day's date. Run it in a feature-branch worktree on the
+computer that holds the key, handing the key over as above, and commit the file there; never in the
+live checkout the origin runs from, where the file would stop the next `git pull` once a commit adds it.
+
+```bash
+read -rs k
+OPENROUTER_API_KEY="$k" node bench/openrouter-capture.mjs
+unset k
+```
+
+The tests then pin what the page reads of those answers: both answered 200; `content`, not empty,
+`finish_reason` and `usage` (`cost` and the token counts); and for the stream the `data:` lines,
+`delta.content` and the `[DONE]` marker. A capture that fails them is not committed. Until one is
+committed that test is skipped. A recording cannot see OpenRouter change later: run the capture again
+when the brain stops answering as it did.
+
 **What it logs.** One JSON line per request: method, path (never the query, which carries the pairing
 code and the journal key), the `target` on `/api/llm`, status, Host, Origin, milliseconds, for the
-brain Mammouth's status as `up`, and `cut: true` when the answer was cut off (the phone gave up, a
+brain OpenRouter's status as `up`, and `cut: true` when the answer was cut off (the phone gave up, a
 stream broke); a request cut off before its answer began has status `null`. No other header values
 and no bodies.
 
@@ -364,5 +441,6 @@ every field and key, except the ones that say what a file or row is (`format`, `
 `t`, `anchor`), and checks that none reaches the output. It also adds near misses of every listed key
 (a case variant, a trailing space, a zero-width character inside), which are counted, never named.
 
-The creature origin's tests stand in for Mammouth and whisper with servers on 127.0.0.1 and write
-only to temporary folders, so they need no network and no key.
+The creature origin's tests stand in for OpenRouter and whisper with servers on 127.0.0.1 and write
+only to temporary folders, so they need no network and no key. The one that reads OpenRouter's
+recorded answers reads the committed capture, above.
