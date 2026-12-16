@@ -408,17 +408,20 @@ Never 400, 401, 402 or 403: the page reads those as its own gates, the credit sc
 the door. The tests run every tag through the page's own error patterns.
 
 **The ear and picture memory.** The page names sounds with `google/gemini-3.7-flash`, sending the clip
-as an `input_audio` part, and that slug is on the list, so the call goes up as sent. Any error on a
-call that carries a clip is a plain-text 503 instead of the table's JSON: the page reads a JSON error
-as an empty name and stays deaf with no sign, while a body that is not JSON counts as a strike and
-logs a `listen` row with `skip: "err"` (`app/v3/next.html:8729`, `:8732`). Picture memory compares on
+as an `input_audio` part, and that slug is on the list, so the call goes up as sent. A refused call
+that carries a clip (a slug not on the list, or `brain_refused`) is a plain-text 503 instead of the
+table's JSON: the page reads a JSON error as an empty name and stays deaf with no sign, while a body
+that is not JSON counts as a strike and logs a `listen` row with `skip: "err"` (`app/v3/next.html:8729`,
+`:8732`). Two strikes turn the ear off until the page reloads (`:8714`), so `brain_busy` and
+`brain_down`, which clear on their own, stay JSON. Picture memory compares on
 `google/gemini-2.5-flash`, which OpenRouter no longer serves and which is not on the list, so compares
 answer 500 `brain_setup` and the page calls picture memory unavailable. Opening the page with
 `?vmcompare=same` keeps compares on the waking model instead (`app/v3/visual-memory.js:393-394`); the
 page reads it from the address on every compare, so it stays in the bookmark.
 
 **The contract.** One run of the capture records a buffered and a streamed answer from OpenRouter,
-each with its status, sent as the origin sends a spoken turn (two short calls), in
+sent as the origin sends a spoken turn, and the ear's answer to one second of a tone, each with its
+status (three short calls), in
 `fixtures/openrouter/capture.json` with the day's date. Run it in a feature-branch worktree on the
 computer that holds the key, handing the key over as above, and commit the file there; never in the
 live checkout the origin runs from, where the file would stop the next `git pull` once a commit adds it.
@@ -429,9 +432,9 @@ OPENROUTER_API_KEY="$k" node bench/openrouter-capture.mjs
 unset k
 ```
 
-The tests then pin what the page reads of those answers: both answered 200; `content`, not empty,
-`finish_reason` and `usage` (`cost` and the token counts); and for the stream the `data:` lines,
-`delta.content` and the `[DONE]` marker. A capture that fails them is not committed. Until one is
+The tests then pin what the page reads of those answers: all three answered 200; `content`, not
+empty, `finish_reason` and `usage` (`cost` and the token counts); for the stream the `data:` lines,
+`delta.content` and the `[DONE]` marker; and for the ear a name, not empty, and its cost. A capture that fails them is not committed. Until one is
 committed that test is skipped. A recording cannot see OpenRouter change later: run the capture again
 when the brain stops answering as it did.
 
@@ -454,7 +457,8 @@ the log. Nothing is stored.
 **The painter.** `DREAM_ART_PAINTER` names an OpenRouter image model; unset, it is Nano Banana 2,
 `google/gemini-3.1-flash-image`, about 7 cents a picture at OpenRouter's listed price (untried here);
 `off` turns pictures off. It is read on every call, by the route and by the config's `da`, so `off` and
-`da: 0` always agree, and a page that loads while it is off is told the dream the old way. The server
+`da: 0` always agree; a page that already had pictures loads its dream stage once more, and from the
+next load is told the dream the old way. The server
 still starts with pictures off, and says so in its first lines. A running server's environment does
 not change, so changing the painter means a restart.
 
@@ -484,7 +488,7 @@ a phone asking for the rest of the UTC day after three dreams in a row with no p
 |---|---|
 | a picture | 200 `{dataUrl: "data:image/png;base64,...", model, usage: {cost}}`, or JPEG or WebP as OpenRouter sent it |
 | a person's own OpenRouter key (`x-openrouter-key`, with `imageModel`) | 501 `no_own_key`; the key is not read |
-| not the page's shape | 400 `bad_request` |
+| JSON not in the page's shape | 400 `bad_request` |
 | `DREAM_ART_PAINTER=off` | 503 `art_off` |
 | the guard | 429 `art_busy`, 429 `art_soon`, 503 `art_hold` |
 | OpenRouter fails, refuses, answers with a link, or takes over 25 s (the page gives up at 30) | 502 `art_down` |
@@ -497,8 +501,9 @@ reads with the route's own list, so a change to the page fails it.
 **The day-1 call.** One run of the image capture asks for one two-sentence dream at 21:9, as the route
 asks, and records the answer in `fixtures/openrouter/image-capture.json` with the date, the time it
 took, the provider OpenRouter names (its `X-Provider-Name` header) and the generation id. The
-picture's bytes are cut to their first 64 characters, with their full length kept. Run it the way the
-brain's capture runs, in a feature-branch worktree, and commit the file there:
+picture's bytes are cut to their first 64 characters, with their full length kept; an answer that is
+not JSON is kept as its first 500 characters. Run it the way the brain's capture runs, in a
+feature-branch worktree, and commit the file there:
 
 ```bash
 read -rs k
@@ -509,8 +514,9 @@ unset k
 The tests then pin that the answer was a 200 inside 25 s with the picture where the route reads it.
 Until it is committed, that test is skipped. On OpenRouter's activity page, the call's row should show
 a zero-retention provider (Google Vertex for Nano Banana 2); keep what it shows with the recording. A
-row showing any other provider means the Images API did not honour the routing, and pictures stay off
-until the operator decides.
+row showing any other provider means the Images API did not honour the routing. Pictures are on by
+default, so run this before the origin restarts on a version that has them, and until the row shows
+a zero-retention provider, start the origin with `DREAM_ART_PAINTER=off`.
 
 ## Tests
 
