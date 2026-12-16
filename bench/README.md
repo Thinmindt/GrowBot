@@ -377,7 +377,7 @@ code, so the key can go nowhere else. Three limits:
   pins its picture turns to Moonshot AI with no fallback (`app/v3/next.html:6597`), Moonshot AI has no
   zero-retention endpoint, so such a turn is expected to be refused and retried without the picture
   (untried). The models with `low` cannot turn reasoning off, so every think and dream on them goes up
-  at effort low. At the standard price, against the default's price per token, the step-up models cost
+  at effort low. At the catalogue's listed price, against the default's price per token, the step-up models cost
   about one to two and a half times as much, Sol, Neon and Opus two to five times, and Astra about ten
   times. Several have a pricier zero-retention tier as well (Astra's is twice its standard price), and
   nothing in the request picks the tier. The catalogue lists no reasoning efforts for Gemma 4, Kimi
@@ -387,7 +387,7 @@ code, so the key can go nowhere else. Three limits:
 - **No training, no retention.** Every call carries `provider.data_collection: "deny"` and
   `provider.zdr: true`, set over whatever the page sent; its `order`, `allow_fallbacks`, `ignore` and
   `require_parameters` are kept. A `provider` that is not an object is 500 `brain_setup`. With zero
-  retention, OpenRouter's list (read 2026-12-13) has only Google Vertex for the Gemini slugs. A slug no
+  retention, OpenRouter's list (read 2026-12-15) has only Google Vertex for the Gemini slugs. A slug no
   such provider serves is expected to answer 404 (untried), which the page would see as 502 and the log
   as `up: 404`.
 
