@@ -379,8 +379,8 @@ code, so the key can go nowhere else. Three limits:
   (untried). The models with `low` cannot turn reasoning off, so every think and dream on them goes up
   at effort low. At the catalogue's listed price, against the default's price per token, the step-up models cost
   about one to two and a half times as much, Sol, Neon and Opus two to five times, and Astra about ten
-  times. Several have a pricier zero-retention tier as well (Astra's is twice its standard price), and
-  nothing in the request picks the tier. The catalogue lists no reasoning efforts for Gemma 4, Kimi
+  times. Several also list a pricier priority tier, but OpenRouter's priority tiers are opt-in and the
+  origin does not opt in. The catalogue lists no reasoning efforts for Gemma 4, Kimi
   K2.6 or Grok 4.20; the page's reasoning off goes up to them as sent.
 - **Only listed body keys.** `model`, `max_tokens`, `messages`, `reasoning`, `response_format`,
   `provider` and `stream` go up, as sent; any other key the page sends stays here.
