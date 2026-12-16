@@ -5,7 +5,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
-import { PAGE_CONTRACT, DEFAULT_PAINTER_MODEL, GAP_MS, FUSE_PER_HOUR, painterFromEnv, createArtGuard, readPicture } from './origin-dream-art.mjs';
+import { PAGE_CONTRACT, DEFAULT_PAINTER_MODEL, ASPECTS, MAX_PANELS, MAX_SCENE, GAP_MS, FUSE_PER_HOUR, PAINT_MS, painterFromEnv, createArtGuard, readPicture } from './origin-dream-art.mjs';
 import { createOriginServer } from './origin-server.mjs';
 import { captureImage } from './openrouter-image-capture.mjs';
 
@@ -44,13 +44,20 @@ test("the stand-in takes exactly what the page's _paint sends and reads", () => 
   assert.deepEqual(page, { headers: new Set(PAGE_CONTRACT.headers), request: new Set(PAGE_CONTRACT.request), answer: new Set(PAGE_CONTRACT.answer) });
 });
 
+test('the route takes the shapes and the most sentences and scene words the page sends', () => {
+  const shapes = PAGE.match(/\nexport const DREAM_ART_ASPECTS = \[(.*)\];\n/)[1];
+  assert.deepEqual([...shapes.matchAll(/\['([\d:]+)', /g)].map((m) => m[1]), ASPECTS);
+  assert.equal(Number(PAGE.match(/const L = Array\.isArray\(lines\) \? .*\.slice\(0, (\d+)\) : \[\];/)[1]), MAX_PANELS);
+  assert.equal(Number(PAGE.match(/const scene = Array\.isArray\(o\.scene\) \? .*\.slice\(0, (\d+)\) : \[\];/)[1]), MAX_SCENE);
+});
+
 // What the route reads of the Images API's answer, pinned on the recorded day-1 call
-// (bench/openrouter-image-capture.mjs): a 200 inside the route's 25 s, with the picture where
+// (bench/openrouter-image-capture.mjs): a 200 inside the route's time limit, with the picture where
 // readPicture finds it.
 function assertRouteReads({ date, status, ms, answer }) {
   assert.match(date, /^\d{4}-\d{2}-\d{2}$/);
   assert.equal(status, 200);
-  assert.ok(ms < 25000, `${ms} ms`);
+  assert.ok(ms < PAINT_MS, `${ms} ms`);
   assert.ok(readPicture(answer), 'no picture where the route reads it');
 }
 
@@ -96,7 +103,7 @@ test('the capture asks as the route asks and records what the pin reads, with th
   assert.throws(() => assertRouteReads({ ...record, status: 402 }));
 });
 
-test('the capture keeps an answer it cannot cut as it came: a link in place of the bytes, or an error', async (t) => {
+test('the capture keeps an answer it cannot cut as it came: a link in place of the bytes, an error, or a page that is not JSON', async (t) => {
   const link = { created: 1, data: [{ url: 'https://cdn.example/p.png', media_type: 'image/png' }] };
   const error = { error: { code: 404, message: 'No endpoints found' } };
   for (const [status, body] of [[200, link], [404, error]]) {
@@ -107,6 +114,13 @@ test('the capture keeps an answer it cannot cut as it came: a link in place of t
     const record = await captureImage(or.base, 'test-key', DEFAULT_PAINTER_MODEL);
     assert.deepEqual([record.status, record.answer], [status, body]);
   }
+  const or = await fakeOpenRouter(t, (req, res) => {
+    res.writeHead(502, { 'content-type': 'text/html', 'x-provider-name': 'Google Vertex' });
+    res.end('<html>bad gateway</html>');
+  });
+  const record = await captureImage(or.base, 'test-key', DEFAULT_PAINTER_MODEL);
+  assert.deepEqual([record.status, record.provider, record.text, record.answer], [502, 'Google Vertex', '<html>bad gateway</html>', undefined]);
+  assert.throws(() => assertRouteReads(record));
 });
 
 const ASK = { part: 'image', panorama: true, aspectRatio: '21:9', script: { panels: [{ narration: 'I floated over a sea of milk.' }, { narration: 'A lamp waited on the shore.' }], scene: ['sea', 'lamp'] } };
@@ -205,13 +219,18 @@ test('a person\'s own key, or a request not in the page\'s shape, is answered wi
   assert.equal(or.seen.length, 0);
 });
 
-test('a painter that fails, or answers with a link in place of the bytes or with no picture kind, is a bare tag', async (t) => {
+test('a painter that fails, or answers with a link in place of the bytes or with no picture kind, is a bare tag, and the next dream still goes up', async (t) => {
   const noKind = { created: 1, data: [{ b64_json: B64 }] };
-  for (const answer of [fails(500), fails(400), paints({ created: 1, data: [{ url: 'https://cdn.example/p.png' }] }), paints(noKind)]) {
-    const or = await fakeOpenRouter(t, answer);
-    const port = await origin(t, or.base);
-    assert.deepEqual(await call(port), { status: 502, json: { error: 'art_down' } });
+  const answers = [fails(500), fails(400), paints({ created: 1, data: [{ url: 'https://cdn.example/p.png' }] }), paints(noKind)];
+  let next = 0;
+  const or = await fakeOpenRouter(t, (req, res) => answers[next++](req, res));
+  let now = 0;
+  const port = await origin(t, or.base, { artGuard: createArtGuard(() => now) });
+  for (let i = 0; i < answers.length; i++) {
+    assert.deepEqual(await call(port), { status: 502, json: { error: 'art_down' } }, `answer ${i + 1}`);
+    now += GAP_MS;
   }
+  assert.equal(or.seen.length, answers.length);
 });
 
 test('a picture with no cost in the answer still goes to the page', () => {
@@ -231,7 +250,7 @@ test('a picture that takes over 25 s is dropped and answered as a miss', async (
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const answered = call(port);
   await arrived;
-  t.mock.timers.tick(25000);
+  t.mock.timers.tick(PAINT_MS);
   assert.deepEqual(await answered, { status: 502, json: { error: 'art_down' } });
   await gone;
 });
@@ -274,7 +293,8 @@ test('OpenRouter saying the credits are gone holds pictures until a restart', as
   assert.equal(or.seen.length, 1);
 });
 
-test('when the phone gives up on a picture, the call to OpenRouter is dropped', async (t) => {
+// The timeout keeps the route's own 25 s cap from passing this in the phone's place.
+test('when the phone gives up on a picture, the call to OpenRouter is dropped', { timeout: 5000 }, async (t) => {
   let reached;
   const arrived = new Promise((r) => (reached = r));
   let dropped;

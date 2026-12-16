@@ -11,8 +11,11 @@
 
 export const DEFAULT_PAINTER_MODEL = 'google/gemini-3.1-flash-image';
 
-// The page's shapes (app/v3/dream-stage.js, DREAM_ART_ASPECTS), which the Images API takes as they are.
+// The page's shapes (app/v3/dream-stage.js, DREAM_ART_ASPECTS), which the Images API takes as they
+// are, and the most sentences and scene words it sends. A test reads all three from the page.
 export const ASPECTS = ['21:9', '16:9', '3:2', '4:3', '1:1', '3:4', '2:3', '9:16'];
+export const MAX_PANELS = 6;
+export const MAX_SCENE = 4;
 
 // What the page's _paint sends and reads, as this route takes it. A test cuts _paint out of the page
 // and compares these with it as exact sets. Of the headers, the content type and the device token
@@ -27,7 +30,7 @@ export const PAGE_CONTRACT = {
 export const GAP_MS = 90 * 1000;
 export const FUSE_PER_HOUR = 10;
 const HOUR = 60 * 60 * 1000;
-const PAINT_MS = 25 * 1000; // the page gives up at 30 s
+export const PAINT_MS = 25 * 1000; // the page gives up at 30 s
 
 // The painter for this call: unset is the default model, `off` is no pictures, anything else names
 // another OpenRouter image model. Read on every call, so the route and the config's `da` agree.
@@ -74,10 +77,10 @@ export function validAsk(ask) {
     ASPECTS.includes(ask.aspectRatio) &&
     Array.isArray(panels) &&
     panels.length >= 1 &&
-    panels.length <= 6 &&
+    panels.length <= MAX_PANELS &&
     panels.every((p) => typeof p.narration === 'string') &&
     Array.isArray(scene) &&
-    scene.length <= 4
+    scene.length <= MAX_SCENE
   );
 }
 

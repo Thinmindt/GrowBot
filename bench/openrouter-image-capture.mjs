@@ -24,20 +24,24 @@ const OUT = fileURLToPath(new URL('./fixtures/openrouter/image-capture.json', im
 const DREAM = { panels: [{ narration: 'I rolled down a hill of warm sand.' }, { narration: 'At the bottom a small lamp was waiting.' }], scene: ['dunes', 'lamp'] };
 const ASPECT = '21:9';
 
-// The answer as it came, but for the bytes; the contract test is what refuses one the route cannot use.
+// The answer as it came, but for the bytes, or its first 500 characters when it is not JSON; the
+// contract test is what refuses one the route cannot use.
 export async function captureImage(base, key, model) {
   const started = Date.now();
   const res = await requestPicture({ base, key, model, prompt: promptFor(DREAM), aspect: ASPECT });
   const text = await res.text();
-  const ms = Date.now() - started;
-  const answer = JSON.parse(text);
-  for (const item of answer.data ?? []) {
+  const record = { date: new Date().toISOString().slice(0, 10), model, aspect: ASPECT, status: res.status, ms: Date.now() - started, provider: res.headers.get('x-provider-name'), generation: res.headers.get('x-generation-id') };
+  try {
+    record.answer = JSON.parse(text);
+  } catch {
+    return { ...record, text: text.slice(0, 500) };
+  }
+  for (const item of record.answer.data ?? []) {
     if (!item.b64_json) continue;
     item.b64_length = item.b64_json.length;
     item.b64_json = item.b64_json.slice(0, 64);
   }
-  const date = new Date().toISOString().slice(0, 10);
-  return { date, model, aspect: ASPECT, status: res.status, ms, provider: res.headers.get('x-provider-name'), generation: res.headers.get('x-generation-id'), answer };
+  return record;
 }
 
 if (path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

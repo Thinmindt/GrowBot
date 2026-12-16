@@ -57,8 +57,13 @@ test('run from the command line, it refuses a localhost origin or no OPENROUTER_
   t.after(() => child.kill());
   const [line] = await once(child.stdout, 'data');
   const port = Number(String(line).match(/^creature origin on 127\.0\.0\.1:(\d+) for https:\/\/box\.example\.ts\.net:8443/)[1]);
-  // With no DREAM_ART_PAINTER, the environment's default painter is on.
+  // With no DREAM_ART_PAINTER, the environment's default painter is on; DREAM_ART_PAINTER=off turns it off.
   assert.equal(JSON.parse((await request(port, { path: '/api/config' })).text).da, 1);
+  const off = spawn(process.execPath, [SERVER], { env: { ...env, ORIGIN_URL: ORIGIN, DREAM_ART_PAINTER: 'off' } });
+  t.after(() => off.kill());
+  const [offLine] = await once(off.stdout, 'data');
+  const offPort = Number(String(offLine).match(/127\.0\.0\.1:(\d+)/)[1]);
+  assert.equal(JSON.parse((await request(offPort, { path: '/api/config' })).text).da, 0);
 });
 
 test('the guard: the right Host, and the origin\'s own Origin on every write and on any read that names one', () => {

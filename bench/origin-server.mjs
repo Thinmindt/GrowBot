@@ -299,6 +299,7 @@ if (path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
     console.error('not starting: ' + refusal);
     process.exit(1);
   }
+  const painter = () => painterFromEnv(env);
   const server = createOriginServer({
     originUrl: env.ORIGIN_URL,
     appDir: env.ORIGIN_APP_DIR || path.join(__dirname, '..', 'app'),
@@ -308,11 +309,11 @@ if (path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
     brainBase: OPENROUTER_BASE,
     brainKey,
     whisperUrl: env.WHISPER_URL,
-    painter: () => painterFromEnv(env),
+    painter,
   });
   server.listen(Number(env.ORIGIN_PORT), '127.0.0.1', () => {
     const { address, port } = server.address();
     console.log(`creature origin on ${address}:${port} for ${new URL(env.ORIGIN_URL).origin}`);
-    console.log(`dream pictures: ${painterFromEnv(env)?.model ?? 'off (DREAM_ART_PAINTER=off)'}`);
+    console.log(`dream pictures: ${painter()?.model ?? 'off'}`);
   });
 }
