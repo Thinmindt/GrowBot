@@ -458,8 +458,8 @@ the log. Nothing is stored.
 `google/gemini-3.1-flash-image`, about 7 cents a picture ($0.067 on the recorded call);
 `off` turns pictures off. It is read on every call, by the route and by the config's `da`, so `off` and
 `da: 0` always agree; a page that already had pictures loads its dream stage once more, and from the
-next load is told the dream the old way. The server
-still starts with pictures off, and says so in its first lines. A running server's environment does
+next load is told the dream the old way. With `off` the server still starts, and its first lines name
+the painter, or `off`. A running server's environment does
 not change, so changing the painter means a restart.
 
 **What goes up.** `POST https://openrouter.ai/api/v1/images` with the key, the content type and
