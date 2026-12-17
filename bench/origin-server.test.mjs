@@ -170,17 +170,19 @@ test('the fixed answers', async (t) => {
 // The routes the page calls that the origin leaves to its catch-all, on purpose.
 const NOT_HERE = ['/api/feedback', '/api/fish-tts', '/api/gallery', '/api/llm?target=deepinfra-audio', '/api/llm?target=openrouter-audio', '/api/models', '/api/redeem', '/api/transfer'];
 
+// Every quoted /api path in a file's text: a path in a comment is not a call. Keyed by name, plus
+// the target where there is one, since the origin routes /api/llm and /api/llm-stream on it.
+function apiRoutes(text) {
+  return [...text.matchAll(/["'`](\/api\/[\w-]+)(\?[^"'`]*)?/g)].map(([, name, query]) => {
+    const target = new URLSearchParams(query).get('target');
+    return target ? `${name}?target=${target}` : name;
+  });
+}
+
 test('every /api route the page calls is answered, or is on the not-here list', async (t) => {
-  // Quoted strings only: a path in a comment is not a call. The origin routes /api/llm and
-  // /api/llm-stream on their target, so those are told apart by it.
   const appDir = fileURLToPath(new URL('../app/', import.meta.url));
-  const called = new Set();
-  for (const file of fs.readdirSync(appDir, { recursive: true }).filter((f) => /\.(html|m?js)$/.test(f))) {
-    for (const [, name, query] of fs.readFileSync(path.join(appDir, file), 'utf8').matchAll(/["'`](\/api\/[\w-]+)(\?[^"'`]*)?/g)) {
-      const target = new URLSearchParams(query).get('target');
-      called.add(target ? `${name}?target=${target}` : name);
-    }
-  }
+  const files = fs.readdirSync(appDir, { recursive: true }).filter((f) => /\.(html|m?js)$/.test(f));
+  const called = new Set(files.flatMap((f) => apiRoutes(fs.readFileSync(path.join(appDir, f), 'utf8'))));
   const { port } = await start(t);
   const notHere = [];
   for (const route of called) {
