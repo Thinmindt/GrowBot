@@ -165,10 +165,37 @@ test('the fixed answers', async (t) => {
   assert.deepEqual(JSON.parse((await request(port, { path: '/api/device' })).text), { ok: true, hasPass: true });
   assert.equal((await request(port, write('POST', '/api/hit', '{}'))).status, 204);
   assert.equal((await request(port, write('POST', '/api/ev', '{}'))).status, 204);
-  for (const p of ['/api/models', '/api/llm?target=deepinfra-audio', '/api/llm?target=openrouter-audio', '/api/fish-tts', '/api/gallery?type=policy', '/api/redeem', '/api/transfer', '/api/feedback']) {
-    const res = await request(port, write('POST', p, '{}'));
-    assert.deepEqual([res.status, res.text], [501, '{"error":"not_here"}'], p);
+});
+
+// The routes the page calls that the origin leaves to its catch-all, on purpose.
+const NOT_HERE = ['/api/feedback', '/api/fish-tts', '/api/gallery', '/api/llm?target=deepinfra-audio', '/api/llm?target=openrouter-audio', '/api/models', '/api/redeem', '/api/transfer'];
+
+// Every quoted /api path in a file's text; an unquoted one, as in most comments, is not read.
+// Keyed by name, plus the target where there is one: the origin routes /api/llm and
+// /api/llm-stream on it.
+function apiRoutes(text) {
+  return [...text.matchAll(/["'`](\/api\/[^"'`?]*)(\?[^"'`]*)?/g)].map(([, name, query]) => {
+    const target = new URLSearchParams(query).get('target');
+    return target ? `${name}?target=${target}` : name;
+  });
+}
+
+test('a quoted /api path is read whole, up to its query, so a sub-path or a built one is probed as itself', () => {
+  const page = 'fetch("/api/journal/" + id); fetch(`/api/${kind}`); fetch("/api/llm?target=groq-audio"); // /api/status';
+  assert.deepEqual(apiRoutes(page), ['/api/journal/', '/api/${kind}', '/api/llm?target=groq-audio']);
+});
+
+test('every /api route the page calls is answered, or is on the not-here list', async (t) => {
+  const appDir = fileURLToPath(new URL('../app/', import.meta.url));
+  const files = fs.readdirSync(appDir, { recursive: true }).filter((f) => /\.(html|m?js)$/.test(f));
+  const called = new Set(files.flatMap((f) => apiRoutes(fs.readFileSync(path.join(appDir, f), 'utf8'))));
+  const { port } = await start(t);
+  const notHere = [];
+  for (const route of called) {
+    const answers = [await request(port, { path: route }), await request(port, write('POST', route, '{}'))];
+    if (answers.every((res) => res.status === 501)) notHere.push(route);
   }
+  assert.deepEqual(notHere.sort(), NOT_HERE);
 });
 
 test('the journal: a text/plain post is stored, a watch registration gets a JSON 400, and a body past 81,920 bytes is 413', async (t) => {

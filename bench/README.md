@@ -302,6 +302,12 @@ refused); and a GET that names an Origin must name that one.
 | `POST /api/dream-art` | dream pictures, below |
 | anything else | 501 `{"error":"not_here"}`: the backup ears, models, fish voice, gallery, redeem, transfer, feedback |
 
+Those are the test's `NOT_HERE` list ([origin-server.test.mjs](origin-server.test.mjs)). The test
+asks the origin, with GET and POST, for every `/api` path quoted in `app/`'s code, and fails when the
+routes that get a 501 to both differ from that list: a route the origin dropped, or a listed one the
+page no longer calls or the origin now answers. Run it after changing `app/` too: a new call the origin
+does not serve fails it until the origin serves it or the list names it.
+
 Bodies are capped as they arrive: the journal at 81,920 bytes (the page's own figure), episodes 1 MiB,
 the brain 8 MiB, hearing 10 MiB, dream pictures 16 KiB; past the cap the answer is 413.
 
