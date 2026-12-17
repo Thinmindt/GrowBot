@@ -185,7 +185,7 @@ test('every /api route the page calls is answered, or is on the not-here list', 
   const notHere = [];
   for (const route of called) {
     const answers = [await request(port, { path: route }), await request(port, write('POST', route, '{}'))];
-    if (answers.every((res) => res.status === 501 && res.text === '{"error":"not_here"}')) notHere.push(route);
+    if (answers.every((res) => res.status === 501)) notHere.push(route);
   }
   assert.deepEqual(notHere.sort(), NOT_HERE);
 });

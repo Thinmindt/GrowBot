@@ -304,7 +304,7 @@ refused); and a GET that names an Origin must name that one.
 
 Those are the test's `NOT_HERE` list ([origin-server.test.mjs](origin-server.test.mjs)). The test
 asks the origin, with GET and POST, for every `/api` path quoted in `app/`'s code, and fails when the
-routes that get only `not_here` differ from that list: a route the origin dropped, or a listed one the
+routes that get only that 501 differ from that list: a route the origin dropped, or a listed one the
 page no longer calls or the origin now answers.
 
 Bodies are capped as they arrive: the journal at 81,920 bytes (the page's own figure), episodes 1 MiB,
