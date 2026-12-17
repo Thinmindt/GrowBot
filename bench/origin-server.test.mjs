@@ -165,10 +165,29 @@ test('the fixed answers', async (t) => {
   assert.deepEqual(JSON.parse((await request(port, { path: '/api/device' })).text), { ok: true, hasPass: true });
   assert.equal((await request(port, write('POST', '/api/hit', '{}'))).status, 204);
   assert.equal((await request(port, write('POST', '/api/ev', '{}'))).status, 204);
-  for (const p of ['/api/models', '/api/llm?target=deepinfra-audio', '/api/llm?target=openrouter-audio', '/api/fish-tts', '/api/gallery?type=policy', '/api/redeem', '/api/transfer', '/api/feedback']) {
-    const res = await request(port, write('POST', p, '{}'));
-    assert.deepEqual([res.status, res.text], [501, '{"error":"not_here"}'], p);
+});
+
+// The routes the page calls that the origin leaves to its catch-all, on purpose.
+const NOT_HERE = ['/api/feedback', '/api/fish-tts', '/api/gallery', '/api/llm?target=deepinfra-audio', '/api/llm?target=openrouter-audio', '/api/models', '/api/redeem', '/api/transfer'];
+
+test('every /api route the page calls is answered, or is on the not-here list', async (t) => {
+  // Quoted strings only: a path in a comment is not a call. The origin routes /api/llm and
+  // /api/llm-stream on their target, so those are told apart by it.
+  const appDir = fileURLToPath(new URL('../app/', import.meta.url));
+  const called = new Set();
+  for (const file of fs.readdirSync(appDir, { recursive: true }).filter((f) => /\.(html|m?js)$/.test(f))) {
+    for (const [, name, query] of fs.readFileSync(path.join(appDir, file), 'utf8').matchAll(/["'`](\/api\/[\w-]+)(\?[^"'`]*)?/g)) {
+      const target = new URLSearchParams(query).get('target');
+      called.add(target ? `${name}?target=${target}` : name);
+    }
   }
+  const { port } = await start(t);
+  const notHere = [];
+  for (const route of called) {
+    const answers = [await request(port, { path: route }), await request(port, write('POST', route, '{}'))];
+    if (answers.every((res) => res.status === 501 && res.text === '{"error":"not_here"}')) notHere.push(route);
+  }
+  assert.deepEqual(notHere.sort(), NOT_HERE);
 });
 
 test('the journal: a text/plain post is stored, a watch registration gets a JSON 400, and a body past 81,920 bytes is 413', async (t) => {
