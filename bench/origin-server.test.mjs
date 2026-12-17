@@ -170,8 +170,9 @@ test('the fixed answers', async (t) => {
 // The routes the page calls that the origin leaves to its catch-all, on purpose.
 const NOT_HERE = ['/api/feedback', '/api/fish-tts', '/api/gallery', '/api/llm?target=deepinfra-audio', '/api/llm?target=openrouter-audio', '/api/models', '/api/redeem', '/api/transfer'];
 
-// Every quoted /api path in a file's text: a path in a comment is not a call. Keyed by name, plus
-// the target where there is one, since the origin routes /api/llm and /api/llm-stream on it.
+// Every quoted /api path in a file's text; an unquoted one, as in most comments, is not read.
+// Keyed by name, plus the target where there is one: the origin routes /api/llm and
+// /api/llm-stream on it.
 function apiRoutes(text) {
   return [...text.matchAll(/["'`](\/api\/[^"'`?]*)(\?[^"'`]*)?/g)].map(([, name, query]) => {
     const target = new URLSearchParams(query).get('target');
