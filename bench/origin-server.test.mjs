@@ -173,11 +173,16 @@ const NOT_HERE = ['/api/feedback', '/api/fish-tts', '/api/gallery', '/api/llm?ta
 // Every quoted /api path in a file's text: a path in a comment is not a call. Keyed by name, plus
 // the target where there is one, since the origin routes /api/llm and /api/llm-stream on it.
 function apiRoutes(text) {
-  return [...text.matchAll(/["'`](\/api\/[\w-]+)(\?[^"'`]*)?/g)].map(([, name, query]) => {
+  return [...text.matchAll(/["'`](\/api\/[^"'`?]*)(\?[^"'`]*)?/g)].map(([, name, query]) => {
     const target = new URLSearchParams(query).get('target');
     return target ? `${name}?target=${target}` : name;
   });
 }
+
+test('a quoted /api path is read whole, up to its query, so a sub-path or a built one is probed as itself', () => {
+  const page = 'fetch("/api/journal/" + id); fetch(`/api/${kind}`); fetch("/api/llm?target=groq-audio"); // /api/status';
+  assert.deepEqual(apiRoutes(page), ['/api/journal/', '/api/${kind}', '/api/llm?target=groq-audio']);
+});
 
 test('every /api route the page calls is answered, or is on the not-here list', async (t) => {
   const appDir = fileURLToPath(new URL('../app/', import.meta.url));
