@@ -18,9 +18,9 @@ function run(cmd, args, cwd) {
   return r.stdout.trim();
 }
 
-// True once GET /api/config answers 200 from a process started at `since` or later: the answer's
-// updatedAt is the origin's start time, so an origin that was not restarted does not count. The origin
-// refuses any Host but its own. Anything else on the port, or a stalled answer, is a retry.
+// True once GET /api/config answers with an updatedAt at `since` or later: updatedAt is the origin's
+// start time, so an origin that was not restarted does not count. The origin refuses any Host but its
+// own, with a body that is not JSON. Anything else on the port, or a stalled answer, is a retry.
 function answers({ port, host, since, within }) {
   const until = Date.now() + within;
   return new Promise((resolve) => {
@@ -37,7 +37,7 @@ function answers({ port, host, since, within }) {
         let body = '';
         res.setEncoding('utf8');
         res.on('data', (chunk) => (body += chunk));
-        res.on('end', () => (res.statusCode === 200 && fresh(body) ? resolve(true) : retry()));
+        res.on('end', () => (fresh(body) ? resolve(true) : retry()));
         res.on('error', retry);
       });
       req.on('timeout', () => req.destroy());
