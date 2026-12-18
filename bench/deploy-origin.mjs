@@ -47,15 +47,28 @@ function answers({ port, host, since, within }) {
   });
 }
 
-// Returns the exit code. `restart` restarts the service; `say` gets the outcome line. A git failure
-// before the fast-forward throws, and nothing has moved.
-export async function deploy({ live, unit, port, host, restart, say, within = 10000 }) {
+// Returns the exit code. `restart` restarts the service; `say` gets the outcome line. `installed` is
+// the unit file systemd runs, which only root can replace. A git failure before the fast-forward
+// throws, and nothing has moved.
+export async function deploy({ live, unit, installed, port, host, restart, say, within = 10000 }) {
   if (run('git', ['status', '--porcelain'], live)) {
     say(`the live tree has uncommitted changes: nothing fetched, ${unit} not restarted`);
     return 1;
   }
   run('git', ['fetch', '--quiet', 'origin'], live);
   const next = run('git', ['rev-parse', '--short', 'origin/main'], live);
+  // Ahead of origin/main, a fast-forward would be a no-op and the restart would run untested commits.
+  if (spawnSync('git', ['merge-base', '--is-ancestor', 'HEAD', next], { cwd: live }).status !== 0) {
+    say(`the live tree has commits that are not on origin/main: nothing moved, ${unit} not restarted`);
+    return 1;
+  }
+  if (run('git', ['show', `${next}:bench/growbot-origin@.service`], live) !== fs.readFileSync(installed, 'utf8').trim()) {
+    say(
+      `bench/growbot-origin@.service on ${next} differs from the installed ${installed}: nothing moved, ${unit} not restarted. ` +
+        'Have root install the new one and run systemctl daemon-reload, then deploy again',
+    );
+    return 1;
+  }
   const tree = fs.mkdtempSync(path.join(os.tmpdir(), 'origin-deploy-'));
   // Run under a test runner (its own tests), the run would report to that runner and exit 0 whatever it found.
   const { NODE_TEST_CONTEXT, ...env } = process.env;
@@ -63,12 +76,12 @@ export async function deploy({ live, unit, port, host, restart, say, within = 10
   const tests = spawnSync(process.execPath, ['--test', 'bench/*.test.mjs'], { cwd: tree, env, encoding: 'utf8' });
   run('git', ['worktree', 'remove', '--force', tree], live);
   if (tests.status !== 0) {
-    say(tests.stdout.split('\n').slice(-12).join('\n'));
+    say(tests.stdout.split('\n').filter((line) => /^\s*not ok /.test(line)).join('\n'));
     say(`tests failed on ${next}: the live tree and ${unit} are left as they were`);
     return 1;
   }
   const prev = run('git', ['rev-parse', '--short', 'HEAD'], live);
-  run('git', ['merge', '--quiet', '--ff-only', next], live);
+  run('git', ['merge', '--quiet', next], live);
   const since = Date.now();
   let failed = null;
   let back = `git reset --hard ${prev}, then restart ${unit}`;
@@ -94,6 +107,7 @@ if (path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   process.exitCode = await deploy({
     live: process.cwd(),
     unit,
+    installed: '/etc/systemd/system/growbot-origin@.service',
     port: 8791,
     host: `${new URL(BENCH_ORIGIN).hostname}:8443`,
     restart: () => run('sudo', ['-n', 'systemctl', 'restart', unit]),
