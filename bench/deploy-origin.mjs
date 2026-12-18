@@ -47,10 +47,9 @@ function answers({ port, host, since, within }) {
   });
 }
 
-// Returns the exit code. `restart` restarts the service; `say` gets the outcome line. `installed` is
-// the unit file root installed; the deploy compares the file, not whether systemd has reloaded it. A git
-// failure throws before the live tree moves.
-export async function deploy({ live, unit, installed, port, host, restart, say, within = 10000 }) {
+// Returns the exit code. `restart` restarts the service; `say` gets the outcome line. A git failure
+// throws before the live tree moves.
+export async function deploy({ live, unit, port, host, restart, say, within = 10000 }) {
   if (run('git', ['status', '--porcelain'], live)) {
     say(`the live tree has uncommitted changes: nothing fetched, ${unit} not restarted`);
     return 1;
@@ -60,13 +59,6 @@ export async function deploy({ live, unit, installed, port, host, restart, say, 
   // Ahead of origin/main, a fast-forward would be a no-op and the restart would run untested commits.
   if (spawnSync('git', ['merge-base', '--is-ancestor', 'HEAD', next], { cwd: live }).status !== 0) {
     say(`the live tree has commits that are not on origin/main: nothing moved, ${unit} not restarted`);
-    return 1;
-  }
-  if (run('git', ['show', `${next}:bench/growbot-origin@.service`], live) !== fs.readFileSync(installed, 'utf8').trim()) {
-    say(
-      `bench/growbot-origin@.service on ${next} differs from the installed ${installed}: nothing moved, ${unit} not restarted. ` +
-        `As root: git -c safe.directory=${live} -C ${live} show ${next}:bench/growbot-origin@.service > ${installed} && systemctl daemon-reload, then deploy again`,
-    );
     return 1;
   }
   const tree = fs.mkdtempSync(path.join(os.tmpdir(), 'origin-deploy-'));
@@ -109,7 +101,6 @@ if (path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   process.exitCode = await deploy({
     live: process.cwd(),
     unit,
-    installed: '/etc/systemd/system/growbot-origin@.service',
     port: 8791,
     host: `${new URL(BENCH_ORIGIN).hostname}:8443`,
     restart: () => run('sudo', ['-n', 'systemctl', 'restart', unit]),

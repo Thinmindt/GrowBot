@@ -614,10 +614,9 @@ systemctl is-active growbot-origin@<user>.service     # active
 curl -s -H 'Host: <machine>.<tailnet>.ts.net:8443' http://127.0.0.1:8791/api/config
 ```
 
-When `main` changes the unit file, the deploy refuses to move until the installed file matches, and
-prints the root command that installs it from the fetched commit, followed by `systemctl daemon-reload`.
-The deploy checks the file, not the reload: a file installed without the reload restarts on the old
-unit.
+A commit that changes the unit file needs root to install it again from `origin/main` (the two
+`runuser` lines above) and run `systemctl daemon-reload` before the next restart. The deploy does not
+check this.
 
 **Deploy.** [deploy-origin.mjs](deploy-origin.mjs) (Node 22, no dependencies) moves the service to
 `main` as its `origin` remote has it. Run it as the service's user, from the live checkout:
@@ -627,8 +626,7 @@ cd ~/growbot-bench && node bench/deploy-origin.mjs
 ```
 
 It refuses a tree with uncommitted changes, and fetches `origin`. It refuses a live tree with commits
-that are not on `origin/main`, and a unit file on `origin/main` that differs from the installed one.
-It runs `node --test bench/*.test.mjs` on `origin/main` in a separate worktree, because the origin
+that are not on `origin/main`. It runs `node --test bench/*.test.mjs` on `origin/main` in a separate worktree, because the origin
 serves the page from the live tree on every request. Only if they pass does it fast-forward the live
 tree, restart the service and ask the origin for `/api/config` with the origin's own Host for up to
 10 s, counting only an answer from a process started after the restart. A failed test leaves the live
