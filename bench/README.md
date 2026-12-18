@@ -468,7 +468,8 @@ sent as the origin sends a spoken turn, and the ear's answer to one second of a 
 status (three short calls), in
 `fixtures/openrouter/capture.json` with the day's date. Run it in a feature-branch worktree on the
 computer that holds the key, handing the key over as above, and commit the file there; never in the
-live checkout the origin runs from, where the file would stop the next `git pull` once a commit adds it.
+live checkout the origin runs from, where the deploy ([Always on](#always-on)) refuses a file git does
+not track.
 
 ```bash
 read -rs k
@@ -560,7 +561,8 @@ Until it is committed, that test is skipped. On OpenRouter's activity page, the 
 a zero-retention provider (Google Vertex for Nano Banana 2); keep what it shows with the recording. A
 row showing any other provider means the Images API did not honour the routing. Pictures are on by
 default, so run this before the origin restarts on a version that has them, and until the row shows
-a zero-retention provider, start the origin with `DREAM_ART_PAINTER=off`.
+a zero-retention provider, start the origin with `DREAM_ART_PAINTER=off` (for the service, see
+[Always on](#always-on)).
 
 ### Always on
 
@@ -590,6 +592,11 @@ After `wsl --shutdown` the origin stays down until that task's next tick.
   (five starts in ten seconds), then leaves the unit failed. The origin's own refusal covers only an
   empty key.
 - **After a reinstall** the host key is new and the old file no longer decrypts: seal the key again.
+- **Optional settings** such as `DREAM_ART_PAINTER=off` or `ORIGIN_BRAIN_MAP` do not reach the
+  service from `~/.config/growbot-bench.env`, which the unit reads without exporting. Root sets them in
+  a drop-in: `systemctl edit growbot-origin@<user>.service`, then under `[Service]` a line such as
+  `Environment=DREAM_ART_PAINTER=off`, then restart the service (from systemd's documentation, not
+  tried here).
 
 To install, as root. Copy the unit, never link it: the checkout is the user's to edit, and whoever
 can edit a unit file chooses what systemd runs as root. Stop an origin started by hand first: while
@@ -606,7 +613,8 @@ systemctl is-active growbot-origin@<user>.service     # active
 curl -s -H 'Host: <machine>.<tailnet>.ts.net:8443' http://127.0.0.1:8791/api/config
 ```
 
-After a change to the unit file, install it again and run `systemctl daemon-reload`.
+After a change to the unit file, install it again and run `systemctl daemon-reload`; until then the
+deploy refuses to move.
 
 **Deploy.** [deploy-origin.mjs](deploy-origin.mjs) (Node 22, no dependencies) moves the service to
 `main` as its `origin` remote has it. Run it as the service's user, from the live checkout:
@@ -615,16 +623,16 @@ After a change to the unit file, install it again and run `systemctl daemon-relo
 cd ~/growbot-bench && node bench/deploy-origin.mjs
 ```
 
-It refuses a tree with uncommitted changes. It fetches `origin` and runs `node --test
-bench/*.test.mjs` on `origin/main` in a separate worktree, because the origin serves the page from the
-live tree on every request. Only if they pass does it fast-forward the live tree, restart the service
-and ask the origin for `/api/config` with the origin's own Host for up to 10 s, counting only an
-answer from a process started after the restart. A failed test leaves the live tree and the service
-as they were, and shows the end of the test output. Every outcome but a git failure ends with one line
-that names the service; when the tree has moved and the service did not come back, that line also says how to go
-back. The exit code is 0 only when the restarted origin answered. A git failure before the
-fast-forward (a fetch that fails, a live tree with commits of its own) stops it with git's error and
-moves nothing. The restart runs `sudo -n systemctl restart growbot-origin@<user>.service`, which needs
+It refuses a tree with uncommitted changes, and fetches `origin`. It refuses a live tree with commits
+that are not on `origin/main`, and a unit file on `origin/main` that differs from the installed one.
+It runs `node --test bench/*.test.mjs` on `origin/main` in a separate worktree, because the origin
+serves the page from the live tree on every request. Only if they pass does it fast-forward the live
+tree, restart the service and ask the origin for `/api/config` with the origin's own Host for up to
+10 s, counting only an answer from a process started after the restart. A failed test leaves the live
+tree and the service as they were, and the deploy names the tests that failed. Every outcome but a
+git failure ends with one line that names the service; when the tree has moved and the service did
+not come back, that line also says how to go back. The exit code is 0 only when the restarted origin
+answered. A git failure (a fetch that fails) stops it with git's error and moves nothing. The restart runs `sudo -n systemctl restart growbot-origin@<user>.service`, which needs
 this one sudoers line and nothing wider, in `/etc/sudoers.d/growbot-origin` (mode 440, checked with
 `visudo -cf` before it goes in):
 
@@ -632,9 +640,12 @@ this one sudoers line and nothing wider, in `/etc/sudoers.d/growbot-origin` (mod
 <user> ALL=(root) NOPASSWD: /usr/bin/systemctl restart growbot-origin@<user>.service
 ```
 
-**Back to starting it by hand:** as root, `systemctl disable --now growbot-origin@<user>.service`, then
-"Run it" above. If the service is not coming back, also remove `/etc/sudoers.d/growbot-origin`, the
-unit file and the credential file.
+The deploy is for the service only.
+
+**Back to starting it by hand:** as root, `systemctl disable --now growbot-origin@<user>.service` and
+remove `/etc/sudoers.d/growbot-origin`: a disabled unit still starts on `systemctl restart`, so with the
+line in place a deploy would bring the service back. Then "Run it" above. To remove the service too,
+also remove the unit file and the credential file, then run `systemctl daemon-reload`.
 
 ## Tests
 
