@@ -1,0 +1,78 @@
+// Deploys the creature origin from the live checkout it is run in: fetches, runs the bench tests on the
+// fetched commit in a separate worktree, and only if they pass fast-forwards the live tree, restarts the
+// service and checks that it answers. The origin serves app/ from the live tree on every request, so
+// moving the tree before the tests would put an untested page on the phone at once.
+//
+//   cd ~/growbot-bench && node bench/deploy-origin.mjs
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parseEnv } from 'node:util';
+
+function run(cmd, args, cwd) {
+  const r = spawnSync(cmd, args, { cwd, encoding: 'utf8' });
+  if (r.status !== 0) throw new Error(`${cmd} ${args.join(' ')} failed: ${(r.stderr || r.error?.message || '').trim()}`);
+  return r.stdout.trim();
+}
+
+// True once GET /api/config answers 200; the origin refuses any Host but its own.
+export function answers({ port, host, within }) {
+  const until = Date.now() + within;
+  return new Promise((resolve) => {
+    const retry = () => (Date.now() < until ? setTimeout(ask, 250) : resolve(false));
+    const ask = () => {
+      http.get({ host: '127.0.0.1', port, path: '/api/config', headers: { host } }, (res) => {
+        res.resume();
+        if (res.statusCode === 200) resolve(true);
+        else retry();
+      }).on('error', retry);
+    };
+    ask();
+  });
+}
+
+// Returns the exit code. `restart` restarts the service; `say` gets one line per outcome.
+export async function deploy({ live, unit, port, host, restart, say, within = 10000 }) {
+  if (run('git', ['status', '--porcelain'], live)) {
+    say('the live tree has uncommitted changes: nothing fetched, nothing restarted');
+    return 1;
+  }
+  run('git', ['fetch', '--quiet', 'origin'], live);
+  const next = run('git', ['rev-parse', '--short', 'origin/main'], live);
+  const tree = fs.mkdtempSync(path.join(os.tmpdir(), 'origin-deploy-'));
+  // Run under a test runner (its own tests), the run would report to that runner and exit 0 whatever it found.
+  const { NODE_TEST_CONTEXT, ...env } = process.env;
+  run('git', ['worktree', 'add', '--quiet', '--detach', tree, next], live);
+  const tests = spawnSync(process.execPath, ['--test', 'bench/*.test.mjs'], { cwd: tree, env, encoding: 'utf8' });
+  run('git', ['worktree', 'remove', '--force', tree], live);
+  if (tests.status !== 0) {
+    say(tests.stdout.split('\n').slice(-12).join('\n'));
+    say(`tests failed on ${next}: the live tree and ${unit} are left as they were`);
+    return 1;
+  }
+  run('git', ['merge', '--quiet', '--ff-only', next], live);
+  restart();
+  if (!(await answers({ port, host, within }))) {
+    say(`${unit} did not answer /api/config within ${within / 1000} s after the restart on ${next}`);
+    return 1;
+  }
+  say(`deployed ${next}: ${unit} answers /api/config`);
+  return 0;
+}
+
+if (path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  // The same values growbot-origin@.service starts the origin with.
+  const { BENCH_ORIGIN } = parseEnv(fs.readFileSync(path.join(os.homedir(), '.config', 'growbot-bench.env'), 'utf8'));
+  const unit = `growbot-origin@${os.userInfo().username}.service`;
+  process.exitCode = await deploy({
+    live: process.cwd(),
+    unit,
+    port: 8791,
+    host: `${new URL(BENCH_ORIGIN).hostname}:8443`,
+    restart: () => run('sudo', ['-n', 'systemctl', 'restart', unit]),
+    say: console.log,
+  });
+}
