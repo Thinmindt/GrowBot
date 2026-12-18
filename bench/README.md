@@ -566,11 +566,14 @@ a zero-retention provider, start the origin with `DREAM_ART_PAINTER=off`.
 
 [growbot-origin@.service](growbot-origin@.service) runs the origin as a system service, as the user
 named after the `@` (`growbot-origin@<user>.service`), from `~/growbot-bench`. `ORIGIN_URL` is the
-bench's `BENCH_ORIGIN` (from `~/.config/growbot-bench.env`) on port 8443, with the ports and folders of
-the command above. It starts when the system starts and starts again whenever the process ends
-(`Restart=always`). The origin's output is appended to `~/growbot-origin.log`; systemd's own lines
-(starts, exits, restarts) are in the system journal. It is a system unit, not a user unit, because a
-user unit can load an encrypted credential only from systemd 256 on, and Ubuntu 24.04 has 255.
+bench's `BENCH_ORIGIN` (from `~/.config/growbot-bench.env`, with no trailing slash) on port 8443, with
+the ports and folders of the command above and the shipped brain map. It starts when the system starts
+and starts again whenever the process ends (`Restart=always`). The origin's output and systemd's own
+lines (starts, exits, restarts) go to the journal: `journalctl -u growbot-origin@<user>`. Root opens no
+file in the user's home for it: a shell in the unit reads the env file as the user. It is a system
+unit because a user unit on systemd 255 (Ubuntu 24.04) cannot read the root-only host key that
+decrypts the credential; per-user credentials come with systemd 256 (from systemd's notes, not tried
+here).
 
 On WSL, "when the system starts" means when the distro starts. Windows does not start a distro by
 itself; something has to, such as a scheduled task that runs at Windows startup and every 5 minutes.
@@ -579,9 +582,9 @@ After `wsl --shutdown` the origin stays down until that task's next tick.
 - **The key.** Root seals it into `/etc/credstore.encrypted/growbot-origin-openrouter-key` with
   `systemd-creds encrypt` (below). At each start systemd decrypts it into a file only the service can
   read, and a shell in the unit hands it to node as `OPENROUTER_API_KEY`. It is never in the unit, the
-  repository or the journal. It is protected at rest only: with no TPM, as in WSL, the host key
-  (`/var/lib/systemd/credential.secret`) sits on disk, so root can decrypt it, and the service's user
-  can read it in the running origin's environment, as with a start by hand.
+  repository or the journal. It is protected at rest only: with no TPM, as in WSL, the host key sits
+  on disk under `/var/lib/systemd/`, so root can decrypt it, and the service's user can read it in the
+  running origin's environment, as with a start by hand.
 - **A missing credential.** If the file is missing or does not decrypt, the unit fails before node
   runs (`status=243/CREDENTIALS` in `systemctl status`), and systemd tries again up to its start limit
   (five starts in ten seconds), then leaves the unit failed. The origin's own refusal covers only an
@@ -589,20 +592,24 @@ After `wsl --shutdown` the origin stays down until that task's next tick.
 - **After a reinstall** the host key is new and the old file no longer decrypts: seal the key again.
 
 To install, as root. Copy the unit, never link it: the checkout is the user's to edit, and whoever
-can edit a unit file chooses what systemd runs as root.
+can edit a unit file chooses what systemd runs as root. Stop an origin started by hand first: while
+it holds port 8791 the service cannot listen, runs into its start limit and stays failed.
 
 ```bash
+ss -ltn 'sport = :8791'      # nothing listed: no origin is running
 install -m 644 /home/<user>/growbot-bench/bench/growbot-origin@.service /etc/systemd/system/
 mkdir -p -m 700 /etc/credstore.encrypted
 read -rs k; printf '%s' "$k" | systemd-creds encrypt --with-key=host --name=openrouter-key - /etc/credstore.encrypted/growbot-origin-openrouter-key; unset k
 systemctl daemon-reload
 systemctl enable --now growbot-origin@<user>.service
+systemctl is-active growbot-origin@<user>.service     # active
+curl -s -H 'Host: <machine>.<tailnet>.ts.net:8443' http://127.0.0.1:8791/api/config
 ```
 
 After a change to the unit file, install it again and run `systemctl daemon-reload`.
 
-**Deploy.** [deploy-origin.mjs](deploy-origin.mjs) (Node 22, no dependencies) moves the service to the
-newest `main`. Run it as the service's user, from the live checkout:
+**Deploy.** [deploy-origin.mjs](deploy-origin.mjs) (Node 22, no dependencies) moves the service to
+`main` as its `origin` remote has it. Run it as the service's user, from the live checkout:
 
 ```bash
 cd ~/growbot-bench && node bench/deploy-origin.mjs
@@ -611,11 +618,15 @@ cd ~/growbot-bench && node bench/deploy-origin.mjs
 It refuses a tree with uncommitted changes. It fetches `origin` and runs `node --test
 bench/*.test.mjs` on `origin/main` in a separate worktree, because the origin serves the page from the
 live tree on every request. Only if they pass does it fast-forward the live tree, restart the service
-and ask the origin for `/api/config` with the origin's own Host, for up to 10 s. A failed test leaves
-the live tree and the service as they were. Each outcome is one line that names the service, and the
-exit code is 0 only when the origin answered. The restart runs `sudo -n systemctl restart
-growbot-origin@<user>.service`, which needs this one sudoers line and nothing wider, in
-`/etc/sudoers.d/growbot-origin` (mode 440, checked with `visudo -cf` before it goes in):
+and ask the origin for `/api/config` with the origin's own Host for up to 10 s, counting only an
+answer from a process started after the restart. A failed test leaves the live tree and the service
+as they were, and shows the end of the test output. Every outcome ends with one line that names the
+service; when the tree has moved and the service did not come back, that line also says how to go
+back. The exit code is 0 only when the restarted origin answered. A git failure before the
+fast-forward (a fetch that fails, a live tree with commits of its own) stops it with git's error and
+moves nothing. The restart runs `sudo -n systemctl restart growbot-origin@<user>.service`, which needs
+this one sudoers line and nothing wider, in `/etc/sudoers.d/growbot-origin` (mode 440, checked with
+`visudo -cf` before it goes in):
 
 ```
 <user> ALL=(root) NOPASSWD: /usr/bin/systemctl restart growbot-origin@<user>.service
