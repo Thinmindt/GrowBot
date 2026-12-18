@@ -620,8 +620,8 @@ bench/*.test.mjs` on `origin/main` in a separate worktree, because the origin se
 live tree on every request. Only if they pass does it fast-forward the live tree, restart the service
 and ask the origin for `/api/config` with the origin's own Host for up to 10 s, counting only an
 answer from a process started after the restart. A failed test leaves the live tree and the service
-as they were, and shows the end of the test output. Every outcome ends with one line that names the
-service; when the tree has moved and the service did not come back, that line also says how to go
+as they were, and shows the end of the test output. Every outcome but a git failure ends with one line
+that names the service; when the tree has moved and the service did not come back, that line also says how to go
 back. The exit code is 0 only when the restarted origin answered. A git failure before the
 fast-forward (a fetch that fails, a live tree with commits of its own) stops it with git's error and
 moves nothing. The restart runs `sudo -n systemctl restart growbot-origin@<user>.service`, which needs
