@@ -604,7 +604,8 @@ it holds port 8791 the service cannot listen, runs into its start limit and stay
 
 ```bash
 ss -ltn 'sport = :8791'      # nothing listed: no origin is running
-install -m 644 /home/<user>/growbot-bench/bench/growbot-origin@.service /etc/systemd/system/
+runuser -u <user> -- git -C /home/<user>/growbot-bench fetch --quiet origin    # main as the deploy will see it
+runuser -u <user> -- git -C /home/<user>/growbot-bench show origin/main:bench/growbot-origin@.service > /etc/systemd/system/growbot-origin@.service
 mkdir -p -m 700 /etc/credstore.encrypted
 read -rs k; printf '%s' "$k" | systemd-creds encrypt --with-key=host --name=openrouter-key - /etc/credstore.encrypted/growbot-origin-openrouter-key; unset k
 systemctl daemon-reload
@@ -613,8 +614,10 @@ systemctl is-active growbot-origin@<user>.service     # active
 curl -s -H 'Host: <machine>.<tailnet>.ts.net:8443' http://127.0.0.1:8791/api/config
 ```
 
-After a change to the unit file, install it again and run `systemctl daemon-reload`; until then the
-deploy refuses to move.
+When `main` changes the unit file, the deploy refuses to move until the installed file matches, and
+prints the root command that installs it from the fetched commit, followed by `systemctl daemon-reload`.
+The deploy checks the file, not the reload: a file installed without the reload restarts on the old
+unit.
 
 **Deploy.** [deploy-origin.mjs](deploy-origin.mjs) (Node 22, no dependencies) moves the service to
 `main` as its `origin` remote has it. Run it as the service's user, from the live checkout:
@@ -632,7 +635,8 @@ tree, restart the service and ask the origin for `/api/config` with the origin's
 tree and the service as they were, and the deploy names the tests that failed. Every outcome but a
 git failure ends with one line that names the service; when the tree has moved and the service did
 not come back, that line also says how to go back. The exit code is 0 only when the restarted origin
-answered. A git failure (a fetch that fails) stops it with git's error and moves nothing. The restart runs `sudo -n systemctl restart growbot-origin@<user>.service`, which needs
+answered. A git failure (a fetch that fails, or a commit made in the live tree while the tests ran,
+which stops the fast-forward) stops it with git's error and moves nothing. The restart runs `sudo -n systemctl restart growbot-origin@<user>.service`, which needs
 this one sudoers line and nothing wider, in `/etc/sudoers.d/growbot-origin` (mode 440, checked with
 `visudo -cf` before it goes in):
 
@@ -645,7 +649,8 @@ The deploy is for the service only.
 **Back to starting it by hand:** as root, `systemctl disable --now growbot-origin@<user>.service` and
 remove `/etc/sudoers.d/growbot-origin`: a disabled unit still starts on `systemctl restart`, so with the
 line in place a deploy would bring the service back. Then "Run it" above. To remove the service too,
-also remove the unit file and the credential file, then run `systemctl daemon-reload`.
+also remove the unit file, its drop-in folder `/etc/systemd/system/growbot-origin@<user>.service.d`
+if "Optional settings" made one, and the credential file, then run `systemctl daemon-reload`.
 
 ## Tests
 
