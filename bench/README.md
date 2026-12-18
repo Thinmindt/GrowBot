@@ -608,6 +608,8 @@ runuser -u <user> -- git -C /home/<user>/growbot-bench fetch --quiet origin    #
 runuser -u <user> -- git -C /home/<user>/growbot-bench show origin/main:bench/growbot-origin@.service > /etc/systemd/system/growbot-origin@.service
 mkdir -p -m 700 /etc/credstore.encrypted
 read -rs k; printf '%s' "$k" | systemd-creds encrypt --with-key=host --name=openrouter-key - /etc/credstore.encrypted/growbot-origin-openrouter-key; unset k
+f=$(mktemp); printf '%s\n' '<user> ALL=(root) NOPASSWD: /usr/bin/systemctl restart growbot-origin@<user>.service' > "$f"
+visudo -cf "$f" && install -m 440 "$f" /etc/sudoers.d/growbot-origin; rm "$f"    # the deploy's restart, and nothing wider
 systemctl daemon-reload
 systemctl enable --now growbot-origin@<user>.service
 systemctl is-active growbot-origin@<user>.service     # active
@@ -625,7 +627,14 @@ check this.
 cd ~/growbot-bench && node bench/deploy-origin.mjs
 ```
 
-It refuses a tree with uncommitted changes, and fetches `origin`. It refuses a live tree with commits
+The first time, the live tree is older than the script: run the copy on `origin/main`, still from the
+live checkout, so the tree moves only after the tests:
+
+```bash
+cd ~/growbot-bench && git fetch origin && git show origin/main:bench/deploy-origin.mjs > /tmp/deploy-origin.mjs && node /tmp/deploy-origin.mjs
+```
+
+It refuses a tree with uncommitted changes, before it fetches `origin` and again after the tests. It refuses a live tree with commits
 that are not on `origin/main`. It runs `node --test bench/*.test.mjs` on `origin/main` in a separate worktree, because the origin
 serves the page from the live tree on every request. Only if they pass does it fast-forward the live
 tree, restart the service and ask the origin for `/api/config` with the origin's own Host for up to
@@ -634,15 +643,10 @@ tree and the service as they were, and the deploy names the tests that failed. E
 git failure ends with one line that names the service; when the tree has moved and the service did
 not come back, that line also says how to go back. The exit code is 0 only when the restarted origin
 answered. A git failure (a fetch that fails, or a commit made in the live tree while the tests ran,
-which stops the fast-forward) stops it with git's error and moves nothing. The restart runs `sudo -n systemctl restart growbot-origin@<user>.service`, which needs
-this one sudoers line and nothing wider, in `/etc/sudoers.d/growbot-origin` (mode 440, checked with
-`visudo -cf` before it goes in):
-
-```
-<user> ALL=(root) NOPASSWD: /usr/bin/systemctl restart growbot-origin@<user>.service
-```
-
-The deploy is for the service only.
+which stops the fast-forward) stops it with git's error and moves nothing. The restart runs `sudo -n systemctl restart growbot-origin@<user>.service`, which the one sudoers
+line the install puts in `/etc/sudoers.d/growbot-origin` allows, and nothing wider. Without that line
+the tree moves and the restart is refused; the outcome line says how to go back. The deploy is for the
+service only.
 
 **Back to starting it by hand:** as root, `systemctl disable --now growbot-origin@<user>.service` and
 remove `/etc/sudoers.d/growbot-origin`: a disabled unit still starts on `systemctl restart`, so with the

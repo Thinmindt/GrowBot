@@ -109,19 +109,23 @@ test('failing tests on the fetched commit leave HEAD and the service alone and a
   assert.deepEqual([r.head(), r.restartedOn], [fixed, fixed]);
 });
 
-test('a live tree with commits of its own is refused before the tests, ahead of origin/main or apart from it', async (t) => {
+test('a live tree with commits of its own is refused before the tests', async (t) => {
   const r = await setup(t);
   const local = r.commitLocal();
-  const refused = /has commits that are not on origin\/main: nothing moved, growbot-origin@someone\.service not restarted/;
 
   assert.equal(await r.deploy(), 1);
   assert.deepEqual([r.head(), r.restarts], [local, 0]);
-  assert.match(r.lines.at(-1), refused);
+  assert.match(r.lines.at(-1), /has commits that are not on origin\/main: nothing moved, growbot-origin@someone\.service not restarted/);
+});
 
-  r.push(PASS + '// next\n');
+test('an edit made in the live tree while the tests run stops the deploy before the move', async (t) => {
+  const r = await setup(t);
+  const start = r.head();
+  r.push(PASS + `import fs from 'node:fs'; fs.writeFileSync(${JSON.stringify(path.join(r.live, 'stray.txt'))}, 'x');\n`);
+
   assert.equal(await r.deploy(), 1);
-  assert.deepEqual([r.head(), r.restarts], [local, 0]);
-  assert.match(r.lines.at(-1), refused);
+  assert.deepEqual([r.head(), r.restarts], [start, 0]);
+  assert.match(r.lines.at(-1), /the live tree changed while the tests ran: nothing moved, growbot-origin@someone\.service not restarted/);
 });
 
 test('a fetch that fails stops the deploy with git\'s error and moves nothing', async (t) => {

@@ -65,11 +65,17 @@ export async function deploy({ live, unit, port, host, restart, say, within = 10
   // Run under a test runner (its own tests), the run would report to that runner and exit 0 whatever it found.
   const { NODE_TEST_CONTEXT, ...env } = process.env;
   run('git', ['worktree', 'add', '--quiet', '--detach', tree, next], live);
-  const tests = spawnSync(process.execPath, ['--test', 'bench/*.test.mjs'], { cwd: tree, env, encoding: 'utf8' });
+  // TAP named outright: from Node 23 the default reporter is spec, which prints no `not ok` lines.
+  const tests = spawnSync(process.execPath, ['--test', '--test-reporter=tap', 'bench/*.test.mjs'], { cwd: tree, env, encoding: 'utf8' });
   run('git', ['worktree', 'remove', '--force', tree], live);
   if (tests.status !== 0) {
     say(tests.stdout.split('\n').filter((line) => /^\s*not ok /.test(line)).join('\n'));
     say(`tests failed on ${next}: the live tree and ${unit} are left as they were`);
+    return 1;
+  }
+  // An edit made while the tests ran would otherwise go live untested with the restart.
+  if (run('git', ['status', '--porcelain'], live)) {
+    say(`the live tree changed while the tests ran: nothing moved, ${unit} not restarted`);
     return 1;
   }
   const prev = run('git', ['rev-parse', '--short', 'HEAD'], live);
