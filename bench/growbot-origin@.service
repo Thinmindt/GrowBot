@@ -1,20 +1,21 @@
 # The creature origin as a system service, run as the user after the @: growbot-origin@<user>.service.
-# A system unit because a user unit can load an encrypted credential only from systemd 256 on.
 # Installed by root as a copy (never a link into the checkout, which the user can edit); see "Always on" in README.md.
+# Nothing here opens a file in the user's home as root: the shell below reads the env file as the user,
+# and the origin's output goes to the journal.
 [Unit]
 Description=GrowBot creature origin for %i (behind tailscale serve)
 
 [Service]
 User=%i
 WorkingDirectory=/home/%i/growbot-bench
-# BENCH_ORIGIN, the address the phone opens; the origin is the same name on port 8443.
-EnvironmentFile=/home/%i/.config/growbot-bench.env
 Environment=ORIGIN_PORT=8791 ORIGIN_STORE_DIR=/home/%i/growbot-origin-store WHISPER_URL=http://127.0.0.1:8178/inference
 # Decrypted by systemd before the start; a missing or unreadable file fails the unit before node runs.
 LoadCredentialEncrypted=openrouter-key:/etc/credstore.encrypted/growbot-origin-openrouter-key
-ExecStart=/bin/sh -c 'OPENROUTER_API_KEY="$$(cat "$$CREDENTIALS_DIRECTORY/openrouter-key")" ORIGIN_URL="$$BENCH_ORIGIN:8443" exec /usr/bin/node bench/origin-server.mjs'
+# BENCH_ORIGIN is the address the phone opens; the origin is the same name on port 8443.
+ExecStart=/bin/sh -c '. "$$HOME/.config/growbot-bench.env" && \
+  OPENROUTER_API_KEY="$$(cat "$$CREDENTIALS_DIRECTORY/openrouter-key")" ORIGIN_URL="$$BENCH_ORIGIN:8443" \
+  exec /usr/bin/node bench/origin-server.mjs'
 Restart=always
-StandardOutput=append:/home/%i/growbot-origin.log
 
 [Install]
 WantedBy=multi-user.target
