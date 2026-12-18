@@ -33,11 +33,13 @@ async function setup(t) {
   push(PASS);
   git(dir, 'clone', '--quiet', remote, live);
 
-  const r = { live, push, restarts: 0, restartedOn: null, lines: [], up: true, answers: true, startedAt: 1 };
+  const r = { live, push, restarts: 0, restartedOn: null, lines: [], up: true, answers: 'json', startedAt: 1 };
   r.head = () => git(live, 'rev-parse', 'HEAD');
   const service = http.createServer((req, res) => {
     if (!r.up) return req.socket.destroy();
-    if (!r.answers) return;
+    if (r.answers === 'never') return;
+    if (r.answers === 'stalls') return res.writeHead(200).write('{');
+    if (r.answers === 'text') return res.writeHead(200).end('not json');
     if (req.headers.host !== HOST) return res.writeHead(403).end();
     res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: true, updatedAt: r.startedAt }));
   });
@@ -92,6 +94,7 @@ test('failing tests on the fetched commit leave HEAD and the service alone; pass
   assert.equal(await r.deploy(), 1);
   assert.deepEqual([r.head(), r.restarts], [start, 0]);
   assert.match(r.lines.at(-1), /tests failed .* the live tree and growbot-origin@someone\.service are left as they were/);
+  assert.match(r.lines.at(-2), /\bfail 1\b/);
   assert.equal(git(r.live, 'worktree', 'list').split('\n').length, 1);
 
   const fixed = r.push(PASS);
@@ -114,7 +117,7 @@ test('a live tree with a commit of its own is not moved and the service is not r
   assert.deepEqual([r.head(), r.restarts], [local, 0]);
 });
 
-test('the answer check names the service that did not come back, and how to go back', { timeout: 30000 }, async (t) => {
+test('the answer check names the service that did not come back, and how to go back', { timeout: 60000 }, async (t) => {
   const r = await setup(t);
   const start = r.head().slice(0, 7);
   const way = new RegExp(`live tree moved ${start} -> .*git reset --hard ${start}, then restart growbot-origin@someone\\.service`);
@@ -129,15 +132,18 @@ test('the answer check names the service that did not come back, and how to go b
   r.push(PASS + '// 2\n');
   assert.equal(await r.deploy({ restart: () => { throw new Error('sudo: a password is required'); } }), 1);
   assert.match(r.lines.at(-1), /^growbot-origin@someone\.service was not restarted \(sudo: a password is required\)/);
+  assert.match(r.lines.at(-1), /to go back: git reset --hard \w+; if growbot-origin@someone\.service is not running, it needs root to start$/);
 
   // Restarted, but asked with a Host that is not its own, which the origin refuses.
   r.push(PASS + '// 3\n');
   assert.equal(await r.deploy({ host: 'elsewhere.example:8443' }), 1);
   assert.match(r.lines.at(-1), /^growbot-origin@someone\.service did not answer/);
 
-  // Restarted, but it takes the connection and never answers.
-  r.push(PASS + '// 4\n');
-  r.answers = false;
-  assert.equal(await r.deploy(), 1);
-  assert.match(r.lines.at(-1), /^growbot-origin@someone\.service did not answer/);
+  // Restarted, but it takes the connection and never answers; sends headers and stalls; answers not JSON.
+  for (const [n, answers] of [[4, 'never'], [5, 'stalls'], [6, 'text']]) {
+    r.push(PASS + `// ${n}\n`);
+    r.answers = answers;
+    assert.equal(await r.deploy(), 1);
+    assert.match(r.lines.at(-1), /^growbot-origin@someone\.service did not answer .*git reset --hard \w+, then restart/);
+  }
 });

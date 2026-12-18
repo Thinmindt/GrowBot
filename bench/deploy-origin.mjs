@@ -20,17 +20,25 @@ function run(cmd, args, cwd) {
 
 // True once GET /api/config answers 200 from a process started at `since` or later: the answer's
 // updatedAt is the origin's start time, so an origin that was not restarted does not count. The origin
-// refuses any Host but its own.
+// refuses any Host but its own. Anything else on the port, or a stalled answer, is a retry.
 function answers({ port, host, since, within }) {
   const until = Date.now() + within;
   return new Promise((resolve) => {
     const retry = () => (Date.now() < until ? setTimeout(ask, 250) : resolve(false));
+    const fresh = (body) => {
+      try {
+        return JSON.parse(body).updatedAt >= since;
+      } catch {
+        return false;
+      }
+    };
     const ask = () => {
       const req = http.get({ host: '127.0.0.1', port, path: '/api/config', headers: { host }, timeout: 1000 }, (res) => {
         let body = '';
         res.setEncoding('utf8');
         res.on('data', (chunk) => (body += chunk));
-        res.on('end', () => (res.statusCode === 200 && JSON.parse(body).updatedAt >= since ? resolve(true) : retry()));
+        res.on('end', () => (res.statusCode === 200 && fresh(body) ? resolve(true) : retry()));
+        res.on('error', retry);
       });
       req.on('timeout', () => req.destroy());
       req.on('error', retry);
@@ -63,14 +71,16 @@ export async function deploy({ live, unit, port, host, restart, say, within = 10
   run('git', ['merge', '--quiet', '--ff-only', next], live);
   const since = Date.now();
   let failed = null;
+  let back = `git reset --hard ${prev}, then restart ${unit}`;
   try {
     restart();
     if (!(await answers({ port, host, since, within }))) failed = `did not answer /api/config as a new process within ${within / 1000} s`;
   } catch (err) {
     failed = `was not restarted (${err.message.trim()})`;
+    back = `git reset --hard ${prev}; if ${unit} is not running, it needs root to start`;
   }
   if (failed) {
-    say(`${unit} ${failed}. The live tree moved ${prev} -> ${next}; to go back: git reset --hard ${prev}, then restart ${unit}`);
+    say(`${unit} ${failed}. The live tree moved ${prev} -> ${next}; to go back: ${back}`);
     return 1;
   }
   say(`deployed ${next}: ${unit} answers /api/config`);
