@@ -14,30 +14,36 @@ import { parseEnv } from 'node:util';
 
 function run(cmd, args, cwd) {
   const r = spawnSync(cmd, args, { cwd, encoding: 'utf8' });
-  if (r.status !== 0) throw new Error(`${cmd} ${args.join(' ')} failed: ${(r.stderr || r.error?.message || '').trim()}`);
+  if (r.status !== 0) throw new Error(`${cmd} ${args.join(' ')} failed: ${r.stderr}`);
   return r.stdout.trim();
 }
 
-// True once GET /api/config answers 200; the origin refuses any Host but its own.
-export function answers({ port, host, within }) {
+// True once GET /api/config answers 200 from a process started at `since` or later: the answer's
+// updatedAt is the origin's start time, so an origin that was not restarted does not count. The origin
+// refuses any Host but its own.
+function answers({ port, host, since, within }) {
   const until = Date.now() + within;
   return new Promise((resolve) => {
     const retry = () => (Date.now() < until ? setTimeout(ask, 250) : resolve(false));
     const ask = () => {
-      http.get({ host: '127.0.0.1', port, path: '/api/config', headers: { host } }, (res) => {
-        res.resume();
-        if (res.statusCode === 200) resolve(true);
-        else retry();
-      }).on('error', retry);
+      const req = http.get({ host: '127.0.0.1', port, path: '/api/config', headers: { host }, timeout: 1000 }, (res) => {
+        let body = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk) => (body += chunk));
+        res.on('end', () => (res.statusCode === 200 && JSON.parse(body).updatedAt >= since ? resolve(true) : retry()));
+      });
+      req.on('timeout', () => req.destroy());
+      req.on('error', retry);
     };
     ask();
   });
 }
 
-// Returns the exit code. `restart` restarts the service; `say` gets one line per outcome.
+// Returns the exit code. `restart` restarts the service; `say` gets the outcome line. A git failure
+// before the fast-forward throws, and nothing has moved.
 export async function deploy({ live, unit, port, host, restart, say, within = 10000 }) {
   if (run('git', ['status', '--porcelain'], live)) {
-    say('the live tree has uncommitted changes: nothing fetched, nothing restarted');
+    say(`the live tree has uncommitted changes: nothing fetched, ${unit} not restarted`);
     return 1;
   }
   run('git', ['fetch', '--quiet', 'origin'], live);
@@ -53,10 +59,18 @@ export async function deploy({ live, unit, port, host, restart, say, within = 10
     say(`tests failed on ${next}: the live tree and ${unit} are left as they were`);
     return 1;
   }
+  const prev = run('git', ['rev-parse', '--short', 'HEAD'], live);
   run('git', ['merge', '--quiet', '--ff-only', next], live);
-  restart();
-  if (!(await answers({ port, host, within }))) {
-    say(`${unit} did not answer /api/config within ${within / 1000} s after the restart on ${next}`);
+  const since = Date.now();
+  let failed = null;
+  try {
+    restart();
+    if (!(await answers({ port, host, since, within }))) failed = `did not answer /api/config as a new process within ${within / 1000} s`;
+  } catch (err) {
+    failed = `was not restarted (${err.message.trim()})`;
+  }
+  if (failed) {
+    say(`${unit} ${failed}. The live tree moved ${prev} -> ${next}; to go back: git reset --hard ${prev}, then restart ${unit}`);
     return 1;
   }
   say(`deployed ${next}: ${unit} answers /api/config`);

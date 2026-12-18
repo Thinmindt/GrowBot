@@ -15,8 +15,9 @@ const FAIL = "import test from 'node:test'; test('broken', () => { throw new Err
 const git = (cwd, ...args) =>
   execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd, encoding: 'utf8' }).trim();
 
-// A remote holding one passing test, the live clone of it, and a stand-in for the service:
-// restart() starts a server that answers /api/config for HOST only, as the origin does.
+// A remote holding one passing test, the live clone of it, and a stand-in for the service on a port
+// it holds for the whole test. Like the origin it answers /api/config for HOST only, with updatedAt
+// its start time. restart() drops connections for 300 ms, then answers as a newly started process.
 async function setup(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'deploy-test-'));
   const remote = path.join(dir, 'remote');
@@ -32,36 +33,42 @@ async function setup(t) {
   push(PASS);
   git(dir, 'clone', '--quiet', remote, live);
 
-  const service = http.createServer((req, res) => res.writeHead(req.headers.host === HOST ? 200 : 403).end());
-  // A deploy that returns before the stand-in starts must not leave it holding the test open.
-  service.unref();
+  const r = { live, push, restarts: 0, restartedOn: null, lines: [], up: true, answers: true, startedAt: 1 };
+  r.head = () => git(live, 'rev-parse', 'HEAD');
+  const service = http.createServer((req, res) => {
+    if (!r.up) return req.socket.destroy();
+    if (!r.answers) return;
+    if (req.headers.host !== HOST) return res.writeHead(403).end();
+    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: true, updatedAt: r.startedAt }));
+  });
   await new Promise((resolve) => service.listen(0, '127.0.0.1', resolve));
-  const port = service.address().port;
-  await new Promise((resolve) => service.close(resolve));
   t.after(() => {
+    service.closeAllConnections();
     service.close();
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  const r = { live, push, restarts: 0, lines: [], head: () => git(live, 'rev-parse', 'HEAD') };
-  r.deploy = (host = HOST) =>
+  r.restart = () => {
+    r.restarts++;
+    r.restartedOn = r.head();
+    r.up = false;
+    setTimeout(() => Object.assign(r, { up: true, startedAt: Date.now() }), 300);
+  };
+  r.deploy = (opts = {}) =>
     deploy({
       live,
       unit: UNIT,
-      port,
-      host,
+      port: service.address().port,
+      host: HOST,
       within: 3000,
       say: (line) => r.lines.push(line),
-      restart: () => {
-        r.restarts++;
-        // Like the origin, it listens a moment after the restart returns.
-        setTimeout(() => service.listen(port, '127.0.0.1'), 300);
-      },
+      restart: () => r.restart(),
+      ...opts,
     });
   return r;
 }
 
-test('a dirty live tree is refused; the same tree, clean, deploys', async (t) => {
+test('a dirty live tree is refused; the same tree, clean, deploys and restarts on the new commit', async (t) => {
   const r = await setup(t);
   const start = r.head();
   const next = r.push(PASS + '// next\n');
@@ -69,11 +76,12 @@ test('a dirty live tree is refused; the same tree, clean, deploys', async (t) =>
 
   assert.equal(await r.deploy(), 1);
   assert.deepEqual([r.head(), r.restarts], [start, 0]);
-  assert.match(r.lines.at(-1), /uncommitted changes/);
+  assert.match(r.lines.at(-1), /uncommitted changes: nothing fetched, growbot-origin@someone\.service not restarted/);
 
   git(r.live, 'checkout', '--', '.');
   assert.equal(await r.deploy(), 0);
-  assert.deepEqual([r.head(), r.restarts], [next, 1]);
+  assert.deepEqual([r.head(), r.restartedOn], [next, next]);
+  assert.match(r.lines.at(-1), /deployed .*: growbot-origin@someone\.service answers \/api\/config/);
 });
 
 test('failing tests on the fetched commit leave HEAD and the service alone; passing tests restart', async (t) => {
@@ -88,16 +96,48 @@ test('failing tests on the fetched commit leave HEAD and the service alone; pass
 
   const fixed = r.push(PASS);
   assert.equal(await r.deploy(), 0);
-  assert.deepEqual([r.head(), r.restarts], [fixed, 1]);
-  assert.match(r.lines.at(-1), /deployed .*: growbot-origin@someone\.service answers \/api\/config/);
+  assert.deepEqual([r.head(), r.restartedOn], [fixed, fixed]);
 });
 
-test('the answer check names the service that did not answer', async (t) => {
+test('a live tree with a commit of its own is not moved and the service is not restarted', async (t) => {
   const r = await setup(t);
+  // With an identity of its own, the live tree could take a merge commit if the deploy allowed one.
+  git(r.live, 'config', 'user.name', 'someone');
+  git(r.live, 'config', 'user.email', 'someone@example.com');
+  fs.writeFileSync(path.join(r.live, 'local.txt'), 'by hand\n');
+  git(r.live, 'add', '.');
+  git(r.live, 'commit', '--quiet', '-m', 'local');
+  const local = r.head();
   r.push(PASS + '// next\n');
 
-  // The service is up but refuses this Host, as the origin refuses any Host but its own.
-  assert.equal(await r.deploy('elsewhere.example:8443'), 1);
-  assert.equal(r.restarts, 1);
-  assert.match(r.lines.at(-1), /growbot-origin@someone\.service did not answer \/api\/config/);
+  await assert.rejects(r.deploy());
+  assert.deepEqual([r.head(), r.restarts], [local, 0]);
+});
+
+test('the answer check names the service that did not come back, and how to go back', { timeout: 30000 }, async (t) => {
+  const r = await setup(t);
+  const start = r.head().slice(0, 7);
+  const way = new RegExp(`live tree moved ${start} -> .*git reset --hard ${start}, then restart growbot-origin@someone\\.service`);
+
+  // Not restarted: the process that was already running still answers, with its old start time.
+  r.push(PASS + '// 1\n');
+  assert.equal(await r.deploy({ restart: () => {} }), 1);
+  assert.match(r.lines.at(-1), /^growbot-origin@someone\.service did not answer \/api\/config as a new process/);
+  assert.match(r.lines.at(-1), way);
+
+  // The restart itself is refused.
+  r.push(PASS + '// 2\n');
+  assert.equal(await r.deploy({ restart: () => { throw new Error('sudo: a password is required'); } }), 1);
+  assert.match(r.lines.at(-1), /^growbot-origin@someone\.service was not restarted \(sudo: a password is required\)/);
+
+  // Restarted, but asked with a Host that is not its own, which the origin refuses.
+  r.push(PASS + '// 3\n');
+  assert.equal(await r.deploy({ host: 'elsewhere.example:8443' }), 1);
+  assert.match(r.lines.at(-1), /^growbot-origin@someone\.service did not answer/);
+
+  // Restarted, but it takes the connection and never answers.
+  r.push(PASS + '// 4\n');
+  r.answers = false;
+  assert.equal(await r.deploy(), 1);
+  assert.match(r.lines.at(-1), /^growbot-origin@someone\.service did not answer/);
 });
