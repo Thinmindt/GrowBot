@@ -48,8 +48,8 @@ function answers({ port, host, since, within }) {
 }
 
 // Returns the exit code. `restart` restarts the service; `say` gets the outcome line. `installed` is
-// the unit file systemd runs, which only root can replace. A git failure before the fast-forward
-// throws, and nothing has moved.
+// the unit file root installed; the deploy compares the file, not whether systemd has reloaded it. A git
+// failure throws before the live tree moves.
 export async function deploy({ live, unit, installed, port, host, restart, say, within = 10000 }) {
   if (run('git', ['status', '--porcelain'], live)) {
     say(`the live tree has uncommitted changes: nothing fetched, ${unit} not restarted`);
@@ -65,7 +65,7 @@ export async function deploy({ live, unit, installed, port, host, restart, say, 
   if (run('git', ['show', `${next}:bench/growbot-origin@.service`], live) !== fs.readFileSync(installed, 'utf8').trim()) {
     say(
       `bench/growbot-origin@.service on ${next} differs from the installed ${installed}: nothing moved, ${unit} not restarted. ` +
-        'Have root install the new one and run systemctl daemon-reload, then deploy again',
+        `As root: git -c safe.directory=${live} -C ${live} show ${next}:bench/growbot-origin@.service > ${installed} && systemctl daemon-reload, then deploy again`,
     );
     return 1;
   }
@@ -81,7 +81,9 @@ export async function deploy({ live, unit, installed, port, host, restart, say, 
     return 1;
   }
   const prev = run('git', ['rev-parse', '--short', 'HEAD'], live);
-  run('git', ['merge', '--quiet', next], live);
+  // Fast-forward only: a commit made in the live tree while the tests ran, or merge.ff=false, would
+  // otherwise make a merge commit the tests never saw.
+  run('git', ['merge', '--quiet', '--ff-only', next], live);
   const since = Date.now();
   let failed = null;
   let back = `git reset --hard ${prev}, then restart ${unit}`;

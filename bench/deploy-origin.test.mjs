@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, execSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -140,17 +140,26 @@ test('a fetch that fails stops the deploy with git\'s error and moves nothing', 
   assert.deepEqual([r.head(), r.restarts], [start, 0]);
 });
 
-test('a commit that changes the unit file is refused until root installs it; installed, it deploys', async (t) => {
+test('a commit that changes the unit file is refused until it is installed; installed as the refusal says, it deploys', async (t) => {
   const r = await setup(t);
   const start = r.head();
-  const changed = UNIT_FILE + 'Environment=DREAM_ART_PAINTER=off\n';
-  const next = r.push(PASS, changed);
+  const next = r.push(PASS, UNIT_FILE + 'Environment=DREAM_ART_PAINTER=off\n');
 
   assert.equal(await r.deploy(), 1);
   assert.deepEqual([r.head(), r.restarts], [start, 0]);
   assert.match(r.lines.at(-1), /growbot-origin@\.service on \w+ differs from the installed .*: nothing moved, growbot-origin@someone\.service not restarted/);
 
-  fs.writeFileSync(r.installed, changed);
+  // The install command the refusal prints, run here without root and with the reload left out.
+  execSync(r.lines.at(-1).match(/As root: (.*?) && systemctl daemon-reload/)[1]);
+  assert.equal(await r.deploy(), 0);
+  assert.deepEqual([r.head(), r.restartedOn], [next, next]);
+});
+
+test('the live tree only fast-forwards, even where git is set to merge', async (t) => {
+  const r = await setup(t);
+  git(r.live, 'config', 'merge.ff', 'false');
+  const next = r.push(PASS + '// next\n');
+
   assert.equal(await r.deploy(), 0);
   assert.deepEqual([r.head(), r.restartedOn], [next, next]);
 });
