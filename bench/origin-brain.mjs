@@ -49,6 +49,18 @@ export function upstreamBody(body, entry) {
   return out;
 }
 
+// The brain dial's catalog, as the page reads it from /api/models (app/brain-dial.js): every listed
+// slug, in the list's order, with the fields the page reads taken from its entry. A model put on the
+// list by hand is named "hand: <slug>" on the dial. No prices: a guessed one would show as "about $X
+// per reply". Never a `callEst` or a `:free` slug, which the page takes for its free brain
+// (app/v3/next.html:6998) and runs its free-lane logic on.
+export function modelCatalog(map) {
+  const models = Object.entries(map)
+    .filter(([slug]) => !slug.endsWith(':free'))
+    .map(([slug, e]) => ({ id: slug, name: e.hand ? 'hand: ' + slug : e.name, intel: e.intel, reasoning: e.reasoning, mandatory: e.mandatory, efforts: e.efforts }));
+  return { simple: models, all: models };
+}
+
 // The ear's call carries a sound clip. A JSON error gives the ear an empty name and no strike
 // (app/v3/next.html:8732), so a refused clip (a slug not on the list, or OpenRouter refusing it)
 // would leave the ear deaf with no sign. A refusal is a plain-text 503 instead, which the page counts
@@ -65,7 +77,8 @@ function answer(res, status, tag, ear) {
   res.end(JSON.stringify({ error: tag }));
 }
 
-// Handles one brain call. `note` collects what the request's log line adds: the upstream status.
+// Handles one brain call. `note` collects what the request's log line adds: the upstream status,
+// and `hand` for a model put on the list by hand.
 export async function callBrain(res, raw, { stream, map, base, key, note }) {
   let body;
   try {
@@ -78,6 +91,7 @@ export async function callBrain(res, raw, { stream, map, base, key, note }) {
   if (!Object.hasOwn(map, body.model) || !key || typeof provider !== 'object' || Array.isArray(provider)) {
     return answer(res, 500, 'brain_setup', ear);
   }
+  if (map[body.model].hand) note.hand = true;
 
   // When the phone gives up, so does the call to OpenRouter.
   const ctl = new AbortController();
