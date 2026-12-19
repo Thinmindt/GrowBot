@@ -273,6 +273,43 @@ The page needs `/` and `/move` at the root, which is why it has a port of its ow
 origin, so the address is the creature's home: changing the name or the port later means copying the
 creature again.
 
+**The ear** at `WHISPER_URL` is [whisper.cpp](https://github.com/ggml-org/whisper.cpp)'s server at commit
+`c331e9ca30b539cb5104150cabd654b6d6cd011c`, built with CUDA and run on the GPU with `ggml-large-v3-turbo.bin`
+and Silero voice detection (`--vad`). Under WSL the CUDA toolkit comes from NVIDIA's WSL-Ubuntu repository
+(toolkit 13.3 here), with no Linux display driver: the card is reached through the Windows driver.
+
+The detector cuts silence and noise out before whisper sees the clip. Without it, turbo heard a clip of digital
+silence as " Thank you."; with it, silence and each of twelve synthetic noise clips (room tone, fan, breath, taps,
+cough, mains hum) come back as empty text with no segments. On sixty LibriSpeech test-other clips (1,064 words) it
+got 41 words wrong clean and 111 under synthetic fan noise at 5 dB, against medium.en's 49 and 123, too few clips
+to call either better; it answered in about 0.2 s through the origin on an RTX 4070 Ti, holding about 3 GB of the
+card. The detector runs at whisper.cpp's defaults (threshold 0.5, 250 ms of speech at least). On twenty generated
+one-word clips turned down 20 dB, 5 came back wrong with it (1 empty, 4 another word, such as "job" for "Stop")
+against 1 with turbo alone; turned down 30 dB, 9 (5 empty, 4 another word) against 1. An empty answer is not
+heard (see below); a wrong word reaches the creature as speech. How often either happens with a real microphone has not been
+measured. An empty answer has no `no_speech_prob` for the page's
+silence gate to read (`app/v3/next.html:3163-3165`, which lets it through), so the page shows its "…didn't
+catch that" for it (`:3309`). At this commit the segments carry `no_speech_prob`, `avg_logprob`, `start` and
+`end`, but no `compression_ratio`, so the page logs `cr` as null.
+
+```bash
+git clone https://github.com/ggml-org/whisper.cpp && cd whisper.cpp
+git checkout c331e9ca30b539cb5104150cabd654b6d6cd011c
+bash models/download-ggml-model.sh large-v3-turbo
+bash models/download-vad-model.sh silero-v6.2.0
+cmake -B build-cuda -DGGML_CUDA=1 -DCMAKE_CUDA_ARCHITECTURES=89
+cmake --build build-cuda -j --config Release --target whisper-server
+build-cuda/bin/whisper-server -m models/ggml-large-v3-turbo.bin --vad -vm models/ggml-silero-v6.2.0.bin \
+  --host 127.0.0.1 --port 8178 -t 8 -fa
+```
+
+Two ways back, each a one-line command that replaces the two-line `whisper-server` command above. `medium.en` on the GPU (download it the same way) answers
+silence with `[BLANK_AUDIO]` and a `no_speech_prob` above the page's 0.6 gate:
+`build-cuda/bin/whisper-server -m models/ggml-medium.en.bin --host 127.0.0.1 --port 8178 -t 8 -fa`. The CPU
+build, built the same way without `-DGGML_CUDA=1` into `build/`, with `small.en` (about 3 s a clip on 8 CPU
+threads): `build/bin/whisper-server -m models/ggml-small.en.bin --host 127.0.0.1 --port 8178 -t 8 -fa`. Leave
+`--convert` off: it writes each clip to a temporary file.
+
 **What it serves.** `/` and `/move` are `app/v3/next.html`. Any other path is looked up, query
 dropped, in `app/` and then in the third-party folder, laid out by site path (`v3/mespeak.js`,
 `v2/en-us.json`, `vendor/mediapipe/...`, `fonts/departure-mono.woff2`, and for the on-phone speech
