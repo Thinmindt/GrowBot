@@ -11,15 +11,20 @@ const LIST = '{\n  "google/gemini-3.8-flash": {},\n  "x/listed": { "effort": "lo
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 // A stand-in for OpenRouter that answers the calls with the given statuses in turn, and a list file.
-async function rig(t, statuses) {
+// With `hold`, no call is answered until that many have arrived.
+async function rig(t, statuses, hold = 1) {
   const seen = [];
+  const held = [];
   const or = http.createServer(async (req, res) => {
     let text = '';
     for await (const c of req) text += c;
     seen.push({ path: req.url, auth: req.headers.authorization, body: JSON.parse(text) });
     const status = statuses[seen.length - 1];
-    res.writeHead(status, { 'content-type': 'application/json' });
-    res.end(status === 200 ? '{"choices":[{"message":{"content":"{\\"say\\":\\"hi\\"}"}}]}' : '{"error":{"message":"from the stand-in"}}');
+    held.push(() => {
+      res.writeHead(status, { 'content-type': 'application/json' });
+      res.end(status === 200 ? '{"choices":[{"message":{"content":"{\\"say\\":\\"hi\\"}"}}]}' : '{"error":{"message":"from the stand-in"}}');
+    });
+    if (seen.length >= hold) held.splice(0).forEach((answer) => answer());
   });
   await new Promise((r) => or.listen(0, '127.0.0.1', r));
   t.after(() => or.close());
@@ -67,6 +72,20 @@ test('a model that fails both ways, or answers anything else, adds nothing and t
     assert.match(await run('x/gone'), said);
     assert.equal(seen.length, calls);
     assert.equal(read(), LIST);
+  }
+});
+
+test('two probes at once both stay on the list, and one model probed twice at once goes on once', async (t) => {
+  // Which call is answered first is not fixed, so the lines and the keys are compared sorted.
+  const keys = (text) => [...text.matchAll(/^ {2}"([^"]+)":/gm)].map((m) => m[1]).slice(2).sort();
+  for (const [slugs, said, listed] of [
+    [['x/a', 'x/b'], ['added x/a', 'added x/b'], ['x/a', 'x/b']],
+    [['x/a', 'x/a'], ['added x/a', 'not added: x/a is on the list already'], ['x/a']],
+  ]) {
+    const { run, read } = await rig(t, [200, 200], 2); // both calls are out before either is answered
+    const lines = await Promise.all(slugs.map(run));
+    assert.deepEqual(lines.map((l) => l.replace(/: OpenRouter.*/s, '')).sort(), said);
+    assert.deepEqual(keys(read()), listed);
   }
 });
 

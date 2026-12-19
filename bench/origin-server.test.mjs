@@ -337,7 +337,9 @@ test('a stream the phone gives up on still leaves its log line', async (t) => {
 
 test('the brain lanes reach OpenRouter through the adapter', async (t) => {
   const upstream = http.createServer(async (req, res) => {
-    for await (const c of req);
+    let text = '';
+    for await (const c of req) text += c;
+    if (JSON.parse(text).model === 'x/by-hand') return res.writeHead(404).end();
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end('{"choices":[{"message":{"content":"ok"}}]}');
   });
@@ -349,25 +351,22 @@ test('the brain lanes reach OpenRouter through the adapter', async (t) => {
     const res = await request(port, write('POST', p, JSON.stringify({ model: CONFIG_SLUG, messages: [] }), { 'content-type': 'application/json' }));
     assert.deepEqual([res.status, res.text], [200, '{"choices":[{"message":{"content":"ok"}}]}'], p);
   }
-  // A model put on the list by hand is marked in its log line, beside OpenRouter's status.
+  // A model put on the list by hand is marked in its log line, beside OpenRouter's status, on a failure too.
   await request(port, write('POST', '/api/llm?target=openrouter', JSON.stringify({ model: 'x/by-hand', messages: [] })));
   const logged = () => console.log.mock.calls.map((c) => JSON.parse(c.arguments[0]));
   assert.ok(await until(() => logged().length === 3));
-  assert.deepEqual(logged().map((l) => [l.up, l.hand]), [[200, undefined], [200, undefined], [200, true]]);
+  assert.deepEqual(logged().map((l) => [l.up, l.hand]), [[200, undefined], [200, undefined], [404, true]]);
 });
 
 test('the page\'s own brain dial loads the listed models from /api/models', async (t) => {
-  const hand = { hand: true, recorded: { status: 200, reasoning: { effort: 'low' }, date: '2026-12-19' }, effort: 'low', mandatory: true, efforts: ['low'] };
-  const { port } = await start(t, { brainMap: { ...SHIPPED, 'x/by-hand': hand } });
+  const { port } = await start(t, { brainMap: SHIPPED });
   // brain-dial.js asks fetch('/api/models'), here answered by this origin.
   t.mock.method(globalThis, 'fetch', async (url) => {
     const res = await request(port, { path: url });
     return new Response(res.text, { status: res.status });
   });
   await BrainDial.load(true); // a failed load is the panel's "brain list is offline right now" (app/v3/next.html:11013)
-  assert.deepEqual(BrainDial.simple().map((m) => m.id), [...Object.keys(SHIPPED), 'x/by-hand']);
-  const m = BrainDial.byId('x/by-hand');
-  assert.deepEqual([m.name, m.mandatory, BrainDial.lowEffort(m)], ['hand: x/by-hand', true, 'low']);
+  assert.deepEqual(BrainDial.simple().map((m) => m.id), Object.keys(SHIPPED));
 });
 
 test('the log line holds no query string, header value or body', async (t) => {

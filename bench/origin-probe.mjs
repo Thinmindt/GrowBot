@@ -29,8 +29,8 @@ const think = (model, reasoning) => ({
 // Returns the line to print.
 export async function probe(slug, { base, key, list }) {
   if (slug.endsWith(':free')) return `refused: ${slug} is a free model, which the page runs its free-brain logic on`;
-  const text = fs.readFileSync(list, 'utf8');
-  if (Object.hasOwn(JSON.parse(text), slug)) return `not added: ${slug} is on the list already`;
+  const listed = () => Object.hasOwn(JSON.parse(fs.readFileSync(list, 'utf8')), slug);
+  if (listed()) return `not added: ${slug} is on the list already`;
 
   const call = async (reasoning) => {
     const res = await fetch(base + '/chat/completions', {
@@ -49,9 +49,11 @@ export async function probe(slug, { base, key, list }) {
   const tried = JSON.stringify(answer.reasoning);
   if (answer.status !== 200) return `not added: OpenRouter answered ${answer.status} with reasoning ${tried}: ${answer.text}`;
 
+  // Read again: another probe may have added to the list while this one waited on OpenRouter.
+  if (listed()) return `not added: ${slug} is on the list already`;
   const entry = { hand: true, recorded: { status: 200, reasoning: answer.reasoning, date: new Date().toISOString().slice(0, 10) }, ...mandatory };
   // Appended as the file's last line, so the lines already there stay as they are.
-  const kept = text.trimEnd().slice(0, -1).trimEnd();
+  const kept = fs.readFileSync(list, 'utf8').trimEnd().slice(0, -1).trimEnd();
   fs.writeFileSync(list, `${kept},\n  ${JSON.stringify(slug)}: ${JSON.stringify(entry)}\n}\n`);
   return `added ${slug}: OpenRouter answered 200 with reasoning ${tried}`;
 }
