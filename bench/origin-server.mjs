@@ -6,7 +6,8 @@
  * page, journal and brain run on this computer instead of growbot.dev. It listens on 127.0.0.1
  * only and sits behind `tailscale serve` on its own HTTPS port (never Funnel). It answers the
  * page's /api calls: fixed answers for config and device, the journal and episodes store
- * (origin-store.mjs), the brain's lanes through OpenRouter (origin-brain.mjs), dream pictures on
+ * (origin-store.mjs), the brain's lanes through OpenRouter and the brain dial's catalog of the
+ * listed models (origin-brain.mjs), dream pictures on
  * OpenRouter's Images API (origin-dream-art.mjs) and hearing through a local whisper server.
  * Everything else under /api answers 501. See bench/README.md, "The creature origin".
  *
@@ -26,7 +27,7 @@ import crypto from 'node:crypto';
 import { pipeline } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { createStore } from './origin-store.mjs';
-import { callBrain, OPENROUTER_BASE } from './origin-brain.mjs';
+import { callBrain, modelCatalog, OPENROUTER_BASE } from './origin-brain.mjs';
 import { dreamArt, painterFromEnv, createArtGuard } from './origin-dream-art.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -185,6 +186,7 @@ async function api(req, res, url, opts, note) {
   const m = req.method;
 
   if (p === '/api/config') return sendJson(res, 200, configAnswer(opts.startedAt, opts.painter()));
+  if (p === '/api/models') return sendJson(res, 200, modelCatalog(opts.brainMap));
   // A device token of the server's own; nothing checks it later.
   if (p === '/api/device' && m === 'POST') {
     return sendJson(res, 200, { ok: true, token: crypto.randomBytes(24).toString('hex'), did: crypto.randomBytes(8).toString('hex') });
@@ -231,7 +233,7 @@ async function api(req, res, url, opts, note) {
     const raw = (await readBody(req, CAPS.art)).toString('utf8');
     return dreamArt(res, raw, req.headers, { painter: opts.painter, guard: opts.artGuard, base: opts.brainBase, key: opts.brainKey, note });
   }
-  // The backup ears, fish voice, gallery, redeem, transfer, feedback, models and the rest: not here.
+  // The backup ears, fish voice, gallery, redeem, transfer, feedback and the rest: not here.
   return sendJson(res, 501, { error: 'not_here' });
 }
 

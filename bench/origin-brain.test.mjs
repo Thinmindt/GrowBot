@@ -5,7 +5,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
-import { TAGS, OPENROUTER_BASE, errorFor, upstreamBody, callBrain } from './origin-brain.mjs';
+import { TAGS, OPENROUTER_BASE, errorFor, upstreamBody, callBrain, modelCatalog } from './origin-brain.mjs';
 import { CONFIG_SLUG } from './origin-server.mjs';
 import { capture, EAR } from './openrouter-capture.mjs';
 
@@ -52,6 +52,22 @@ test('every listed slug is seeded by the page, recorded or catalogued with reaso
   const catalogue = { reasoning: 'optional', date: '2026-12-15' };
   const map = { [seed[0]]: {}, 'x/unseeded': {}, 'x/recorded': { recorded }, 'x/catalogue': { catalogue }, 'x/effort': { effort: 'low' }, 'x/none': { effort: 'none' } };
   assert.deepEqual(unsafeSlugs(map, seed), ['x/unseeded', 'x/none']);
+});
+
+test('the dial\'s catalog is the list in its order, with the page\'s fields from each entry, and never a price, a callEst or a free slug', () => {
+  const map = {
+    'x/plain': {},
+    'x/named': { name: 'Named', intel: 42, reasoning: true, mandatory: true, efforts: ['low', 'high'], pp: 0.000001, cp: 0.000004, callEst: 0 },
+    'x/gratis:free': {},
+    'x/by-hand': { hand: true, recorded: { status: 200, reasoning: { enabled: false }, date: '2026-12-19' } },
+  };
+  const { simple, all } = modelCatalog(map);
+  assert.deepEqual(JSON.parse(JSON.stringify(simple)), [
+    { id: 'x/plain' },
+    { id: 'x/named', name: 'Named', intel: 42, reasoning: true, mandatory: true, efforts: ['low', 'high'] },
+    { id: 'x/by-hand', name: 'hand: x/by-hand' },
+  ]);
+  assert.equal(all, simple);
 });
 
 // The page's ear call (next.html:8668-8670), read in its own form: the slug, the token limit when it

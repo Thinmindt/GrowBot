@@ -10,10 +10,12 @@ import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { createOriginServer, originRefusal, guard, configAnswer, CONFIG_SLUG } from './origin-server.mjs';
 import { createStore } from './origin-store.mjs';
+import { BrainDial } from '../app/brain-dial.js';
 
 const ORIGIN = 'https://box.example.ts.net:8443';
 const HOST = 'box.example.ts.net:8443';
 const SERVER = fileURLToPath(new URL('./origin-server.mjs', import.meta.url));
+const SHIPPED = JSON.parse(fs.readFileSync(fileURLToPath(new URL('./origin-brain-map.json', import.meta.url)), 'utf8'));
 
 test('it will not start on a name the page runs unredacted on, or without https', () => {
   for (const url of ['http://box.example.ts.net:8443', 'https://localhost:8443', 'https://127.0.0.1', 'https://box.local:8443', 'https://BOX.LOCAL', 'not a url']) {
@@ -168,7 +170,7 @@ test('the fixed answers', async (t) => {
 });
 
 // The routes the page calls that the origin leaves to its catch-all, on purpose.
-const NOT_HERE = ['/api/feedback', '/api/fish-tts', '/api/gallery', '/api/llm?target=deepinfra-audio', '/api/llm?target=openrouter-audio', '/api/models', '/api/redeem', '/api/transfer'];
+const NOT_HERE = ['/api/feedback', '/api/fish-tts', '/api/gallery', '/api/llm?target=deepinfra-audio', '/api/llm?target=openrouter-audio', '/api/redeem', '/api/transfer'];
 
 // Every quoted /api path in a file's text; an unquoted one, as in most comments, is not read.
 // Keyed by name, plus the target where there is one: the origin routes /api/llm and
@@ -335,18 +337,36 @@ test('a stream the phone gives up on still leaves its log line', async (t) => {
 
 test('the brain lanes reach OpenRouter through the adapter', async (t) => {
   const upstream = http.createServer(async (req, res) => {
-    for await (const c of req);
+    let text = '';
+    for await (const c of req) text += c;
+    if (JSON.parse(text).model === 'x/by-hand') return res.writeHead(404).end();
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end('{"choices":[{"message":{"content":"ok"}}]}');
   });
   await new Promise((r) => upstream.listen(0, '127.0.0.1', r));
   t.after(() => upstream.close());
-  const brainMap = { [CONFIG_SLUG]: {} };
+  const brainMap = { [CONFIG_SLUG]: {}, 'x/by-hand': { hand: true } };
   const { port } = await start(t, { brainMap, brainBase: `http://127.0.0.1:${upstream.address().port}/v1`, brainKey: 'k' });
   for (const p of ['/api/llm?target=openrouter', '/api/llm-stream?target=openrouter']) {
     const res = await request(port, write('POST', p, JSON.stringify({ model: CONFIG_SLUG, messages: [] }), { 'content-type': 'application/json' }));
     assert.deepEqual([res.status, res.text], [200, '{"choices":[{"message":{"content":"ok"}}]}'], p);
   }
+  // A model put on the list by hand is marked in its log line, beside OpenRouter's status, on a failure too.
+  await request(port, write('POST', '/api/llm?target=openrouter', JSON.stringify({ model: 'x/by-hand', messages: [] })));
+  const logged = () => console.log.mock.calls.map((c) => JSON.parse(c.arguments[0]));
+  assert.ok(await until(() => logged().length === 3));
+  assert.deepEqual(logged().map((l) => [l.up, l.hand]), [[200, undefined], [200, undefined], [404, true]]);
+});
+
+test('the page\'s own brain dial loads the listed models from /api/models', async (t) => {
+  const { port } = await start(t, { brainMap: SHIPPED });
+  // brain-dial.js asks fetch('/api/models'), here answered by this origin.
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    const res = await request(port, { path: url });
+    return new Response(res.text, { status: res.status });
+  });
+  await BrainDial.load(true); // a failed load is the panel's "brain list is offline right now" (app/v3/next.html:11013)
+  assert.deepEqual(BrainDial.simple().map((m) => m.id), Object.keys(SHIPPED));
 });
 
 test('the log line holds no query string, header value or body', async (t) => {
