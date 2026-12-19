@@ -283,9 +283,11 @@ silence as " Thank you."; with it, silence and each of twelve synthetic noise cl
 cough, mains hum) come back as empty text with no segments. On sixty LibriSpeech test-other clips (1,064 words) it
 got 41 words wrong clean and 111 under synthetic fan noise at 5 dB, against medium.en's 49 and 123, too few clips
 to call either better; it answered in about 0.2 s through the origin on an RTX 4070 Ti, holding about 3 GB of the
-card. The detector runs at whisper.cpp's defaults (threshold 0.5, 250 ms of speech at least). On generated
-one-word clips turned down 20 to 30 dB it cut some that turbo alone heard; how often that happens with a real
-microphone has not been measured. An empty answer has no `no_speech_prob` for the page's
+card. The detector runs at whisper.cpp's defaults (threshold 0.5, 250 ms of speech at least). On twenty generated
+one-word clips turned down 20 dB, 5 came back wrong with it (1 empty, 4 another word, such as "job" for "Stop")
+against 1 with turbo alone; turned down 30 dB, 9 (5 empty, 4 another word) against 1. An empty answer is not
+heard (see below); a wrong word reaches the creature as speech. How often either happens with a real microphone has not been
+measured. An empty answer has no `no_speech_prob` for the page's
 silence gate to read (`app/v3/next.html:3163-3165`, which lets it through), so the page shows its "…didn't
 catch that" for it (`:3309`). At this commit the segments carry `no_speech_prob`, `avg_logprob`, `start` and
 `end`, but no `compression_ratio`, so the page logs `cr` as null.
