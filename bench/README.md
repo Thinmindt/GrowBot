@@ -337,8 +337,9 @@ refused); and a GET that names an Origin must name that one.
 | `/api/journal`, `/api/episodes` | the store, below |
 | `/api/llm?target=groq-audio` | the page's form, passed to `WHISPER_URL` with only its Content-Type, and dropped when the phone gives up; any failure is 503 `{"error":"ear_down"}` |
 | `/api/llm?target=openrouter`, `/api/llm-stream?target=openrouter` | the brain, below |
+| `/api/models` | the brain dial's list of models, below |
 | `POST /api/dream-art` | dream pictures, below |
-| anything else | 501 `{"error":"not_here"}`: the backup ears, models, fish voice, gallery, redeem, transfer, feedback |
+| anything else | 501 `{"error":"not_here"}`: the backup ears, fish voice, gallery, redeem, transfer, feedback |
 
 Those are the test's `NOT_HERE` list ([origin-server.test.mjs](origin-server.test.mjs)). The test
 asks the origin, with GET and POST, for every `/api` path quoted in `app/`'s code, and fails when the
@@ -386,14 +387,15 @@ code, so the key can go nowhere else. Three limits:
   on the list only if one of these holds:
   - the page seeds it;
   - a call answered 200 with reasoning off: `{"recorded": {"status": 200, "reasoning": {"enabled":
-    false}, "date": "YYYY-MM-DD"}}`;
+    false}, "date": "YYYY-MM-DD"}}`, which the probe writes with `"hand": true` ([The brain
+    dial](#the-brain-dial));
   - OpenRouter's catalogue said on that date that its reasoning is optional: `{"catalogue":
     {"reasoning": "optional", "date": "YYYY-MM-DD"}}`, a weaker word than a recorded call;
   - the entry names an effort the origin sends in place of reasoning off: `{"effort": "low"}` (not
     `"none"`, which is off under another name). An effort the page names itself goes up unchanged.
 
   The tests check the shipped list; a list named by `ORIGIN_BRAIN_MAP` takes the same shape and is not
-  checked. To try a model, put it on the list and open the page with `?model=<slug>`.
+  checked. To try a model, put it on the list (the probe does) and pick it on the brain dial.
 
   The shipped list. Prices are OpenRouter's per million tokens in and out, read from its catalogue on
   2026-12-15. None has been called from here yet.
@@ -485,10 +487,51 @@ when the brain stops answering as it did.
 
 **What it logs.** One JSON line per request: method, path (never the query, which carries the pairing
 code and the journal key), the `target` on `/api/llm`, status, Host, Origin, milliseconds, for the
-brain and dream pictures OpenRouter's status as `up`, for dream pictures the model as `art`, the
+brain and dream pictures OpenRouter's status as `up`, `hand: true` for a brain call on a model added
+by hand, for dream pictures the model as `art`, the
 shape, the number of sentences and the cost, and `cut: true` when the answer was cut off (the phone
 gave up, a stream broke); a request cut off before its answer began has status `null`. No other header
 values, no bodies and none of the dream's words.
+
+### The brain dial
+
+The page already has a brain dial, in Settings under the "brain" row: a slider over the models that
+`/api/models` lists, read by [app/brain-dial.js](../app/brain-dial.js). The origin answers that route
+from the brain's list itself, in the list's order, so the dial offers exactly the slugs the brain will
+call. A pick drives every brain call except dreams, which keep the config's model,
+`google/gemini-3.8-flash` (`app/v3/next.html:7027`). The dial's "reset to default" goes back to it.
+
+Each model carries what its list entry says of `name`, `intel`, `reasoning`, `mandatory` and
+`efforts`. The shipped entries say none of these, so the dial shows each slug. There are no prices:
+the list records none, and a guessed one would show as "about $X per reply", so the dial says
+"credits", which here means the key's. There is never a `callEst` or a `:free` slug either, since the
+page takes either for its free brain (`app/v3/next.html:6998`).
+
+A slug taken off the list, or one that loses its zero-retention provider, fails every turn on a phone
+that saved it, as a broken brain. In the log the first has no `up` (the origin sent nothing) and the
+second is expected to show `up: 404` (untried). "Reset to default" is the way back.
+
+**Adding a model by hand.** [origin-probe.mjs](origin-probe.mjs) makes one small call, the page's think
+with reasoning off, sent as the origin sends it (only the listed body keys, and the provider block
+above), and puts the slug on the list only if it answers. Run it where the brain's capture runs, in a
+feature-branch worktree on the computer that holds the key, never in the live checkout; commit the
+list there, and the model reaches the dial when that commit is deployed.
+
+```bash
+read -rs k
+OPENROUTER_API_KEY="$k" node bench/origin-probe.mjs <slug>
+unset k
+```
+
+| OpenRouter answers | The probe |
+|---|---|
+| 200 | adds `"<slug>": {"hand": true, "recorded": {"status": 200, "reasoning": {"enabled": false}, "date": "YYYY-MM-DD"}}` |
+| 400 | asks once more at effort low; on a 200 it adds the same entry with `{"effort": "low"}` as the reasoning, and `"effort": "low", "mandatory": true, "efforts": ["low"]`, so both the origin and the page send effort low in place of off |
+| anything else, or 400 again | adds nothing, and prints the status and OpenRouter's answer |
+
+A `:free` slug, or one on the list already, is refused before any call. On the dial a model added by
+hand reads "hand: <slug>", and its brain calls' log lines carry `hand: true` beside `up`, so a failure
+reads as that model's.
 
 ### Dream pictures
 
