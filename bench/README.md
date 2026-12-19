@@ -279,10 +279,13 @@ and Silero voice detection (`--vad`). Under WSL the CUDA toolkit comes from NVID
 (toolkit 13.3 here), with no Linux display driver: the card is reached through the Windows driver.
 
 The detector cuts silence and noise out before whisper sees the clip. Without it, turbo heard a clip of digital
-silence as " Thank you."; with it, silence and each of twelve noise clips (room tone, fan, breath, taps, cough,
-mains hum) come back as empty text with no segments. On sixty LibriSpeech test-other clips it got 3.9% of words
-wrong clean and 10.4% under fan noise, against medium.en's 4.6% and 11.6%, and answered in about 0.2 s through the
-origin on an RTX 4070 Ti, holding about 3 GB of the card. An empty answer has no `no_speech_prob` for the page's
+silence as " Thank you."; with it, silence and each of twelve synthetic noise clips (room tone, fan, breath, taps,
+cough, mains hum) come back as empty text with no segments. On sixty LibriSpeech test-other clips (1,064 words) it
+got 41 words wrong clean and 111 under synthetic fan noise at 5 dB, against medium.en's 49 and 123, too few clips
+to call either better; it answered in about 0.2 s through the origin on an RTX 4070 Ti, holding about 3 GB of the
+card. The detector runs at whisper.cpp's defaults (threshold 0.5, 250 ms of speech at least). On generated
+one-word clips turned down 20 to 30 dB it cut some that turbo alone heard; how often that happens with a real
+microphone has not been measured. An empty answer has no `no_speech_prob` for the page's
 silence gate to read (`app/v3/next.html:3163-3165`, which lets it through), so the page shows its "…didn't
 catch that" for it (`:3309`). At this commit the segments carry `no_speech_prob`, `avg_logprob`, `start` and
 `end`, but no `compression_ratio`, so the page logs `cr` as null.
@@ -298,7 +301,7 @@ build-cuda/bin/whisper-server -m models/ggml-large-v3-turbo.bin --vad -vm models
   --host 127.0.0.1 --port 8178 -t 8 -fa
 ```
 
-Two ways back, each a change to the last line. `medium.en` on the GPU (download it the same way) answers
+Two ways back, each a one-line command that replaces the two-line `whisper-server` command above. `medium.en` on the GPU (download it the same way) answers
 silence with `[BLANK_AUDIO]` and a `no_speech_prob` above the page's 0.6 gate:
 `build-cuda/bin/whisper-server -m models/ggml-medium.en.bin --host 127.0.0.1 --port 8178 -t 8 -fa`. The CPU
 build, built the same way without `-DGGML_CUDA=1` into `build/`, with `small.en` (about 3 s a clip on 8 CPU
