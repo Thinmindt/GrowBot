@@ -121,9 +121,10 @@ function answer(res, status, body) {
   res.end(JSON.stringify(body));
 }
 
-// Handles one POST /api/dream-art. Every error is a bare tag the page records as it is; OpenRouter's
-// wording never reaches it, since it can echo the prompt. `note` collects the log line's additions:
-// the model, the shape, the number of sentences, OpenRouter's status and the cost, never a word.
+// Handles one POST /api/dream-art. Every error but one is a bare tag the page records as it is: a body
+// that is not JSON throws here and gets the server's generic 500. OpenRouter's wording never reaches
+// the page, since it can echo the prompt. `note` collects the log line's additions: the model, the
+// shape, the number of sentences, the guard's refusal, OpenRouter's status and the cost, never a word.
 export async function dreamArt(res, raw, headers, { painter, guard, base, key, note }) {
   if (headers['x-openrouter-key'] !== undefined) return answer(res, 501, { error: 'no_own_key' });
   const ask = JSON.parse(raw);
@@ -132,7 +133,10 @@ export async function dreamArt(res, raw, headers, { painter, guard, base, key, n
   if (!chosen) return answer(res, 503, { error: 'art_off' });
   Object.assign(note, { art: chosen.model, aspect: ask.aspectRatio, panels: ask.script.panels.length });
   const refused = guard.take();
-  if (refused) return answer(res, refused.status, { error: refused.tag });
+  if (refused) {
+    note.refused = refused.tag; // both art_busy and art_soon are a 429
+    return answer(res, refused.status, { error: refused.tag });
+  }
 
   // Dropped when the phone gives up, and at 25 s whatever happens.
   const ctl = new AbortController();

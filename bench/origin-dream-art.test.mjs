@@ -284,6 +284,15 @@ test('the runaway guard: one call at a time, a gap, and a fuse that holds until 
   assert.equal(createArtGuard(() => now).take(), null); // a restart
 });
 
+test('a refused picture\'s log line names the guard that refused it', async (t) => {
+  const or = await fakeOpenRouter(t, paints());
+  const port = await origin(t, or.base, { artGuard: createArtGuard(() => 0) });
+  await call(port);
+  assert.deepEqual(await call(port), { status: 429, json: { error: 'art_soon' } });
+  assert.ok(await until(() => logged().length === 2));
+  assert.deepEqual(logged().map((line) => [line.status, line.refused]), [[200, undefined], [429, 'art_soon']]);
+});
+
 test('the calls an hour ago no longer count toward the fuse', () => {
   let now = 0;
   const guard = createArtGuard(() => now);
