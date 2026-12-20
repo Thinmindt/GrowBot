@@ -16676,7 +16676,9 @@ function painterTap(slug,go){
   if(!go&&painterTrial(window.orCfg.painter,slug)){ W.rs="paint"; W.pa=slug; W.note=""; renderBrainP(); return; }
   if(W.pw) return;   // one pick in flight, so the answer drawn is the pick file's last write: two at once could land in either order
   W.pw=1;
-  fetch("/api/painter",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({slug:slug})})
+  var ac=(typeof AbortController==="function")?new AbortController():null;   // dropped after 20 s, as the page's other POSTs are, so a stalled pick frees the picker
+  if(ac) setTimeout(function(){ ac.abort(); },20000);
+  fetch("/api/painter",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({slug:slug}),signal:ac?ac.signal:undefined})
     .then(function(r){ if(!r.ok) throw new Error(r.status); return r.json(); })
     .then(function(a){ W.pw=0; window.orCfg.painter=a; W.rs=""; W.note=""; renderBrainP(); },function(){ W.pw=0; W.note="paint"; renderBrainP(); }); }
 /*}DREAM-PAINTER*/

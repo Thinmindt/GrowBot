@@ -117,7 +117,7 @@ test('the config answer has exactly the nine keys, with a nonzero updatedAt and 
 // The settings screen's dream painter row and picker: the fork's own change to the upstream author's page, cut out of the
 // page with the page's own icons, escaping and row maker and run here, with its line in the panel's click handler, so a
 // later copy of the page that drops either, or renames what they use, fails the bench tests.
-test('the settings screen has a dream painter row under the brain dial that opens into a picker, and none when the origin sends no painter', async () => {
+test('the settings screen has a dream painter row under the brain dial that opens into a picker, and none when the origin sends no painter', async (t) => {
   const page = fs.readFileSync(fileURLToPath(new URL('../app/v3/next.html', import.meta.url)), 'utf8');
   const [, block] = page.match(/\/\*DREAM-PAINTER\{\*\/([\s\S]*?)\/\*\}DREAM-PAINTER\*\//);
   const [icons] = page.match(/var IC=\{[\s\S]*?<\/svg>';\}/); // IC and px
@@ -127,7 +127,7 @@ test('the settings screen has a dream painter row under the brain dial that open
   const win = {};
   const posts = [];
   let answer;
-  const fetch = async (url, init) => (posts.push([url, init.method, JSON.parse(init.body)]), answer);
+  const fetch = async (url, init) => (posts.push([url, init.method, JSON.parse(init.body)]), typeof answer === 'function' ? answer(init) : answer);
   const { painterLine, painterRow, painterTap } = new Function('W', 'window', 'fetch', 'renderBrainP', `${icons}\n${esc}\n${wRow}\n${block}; return { painterLine, painterRow, painterTap };`)(W, win, fetch, () => {});
   const settled = () => new Promise((r) => setImmediate(r));
   assert.ok(page.includes(`id="gbkCsDef">use default</button></div></div></div>';\n  }\n  h+=painterRow(window.orCfg&&window.orCfg.painter);`)); // right under the brain dial
@@ -160,6 +160,10 @@ test('the settings screen has a dream painter row under the brain dial that open
   W.open = 'painter';
   const buttons = (row) => [...row.matchAll(/data-paint="([^"]*)"( data-go="1")?[^>]*>([^<]*)</g)].map((m) => [m[1], !!m[2], m[3]]);
   assert.deepEqual(buttons(painterRow(win.orCfg.painter)), [['x/p', false, 'x/p'], ['x/t', false, 'x/t \u00b7 trial']]);
+  // Only the picked painter is lit: the fallback painter is not, even when it is one of the choices.
+  const lit = (row) => [[...row.matchAll(/data-paint="([^"]*)" aria-pressed="true"/g)], [...row.matchAll(/data-paint="([^"]*)" aria-pressed="\w+" style="border-color:#37E0C8/g)]].map((ms) => ms.map((m) => m[1]));
+  assert.deepEqual(lit(painterRow({ source: 'default', slug: 'x/p', choices })), [[], []]);
+  assert.deepEqual(lit(painterRow({ source: 'picked', slug: 'x/p', choices })), [['x/p'], ['x/p']]);
 
   // A plain painter: one tap, and the row redraws from the route's answer.
   answer = { ok: true, json: async () => ({ source: 'picked', slug: 'x/p', choices }) };
@@ -186,6 +190,17 @@ test('the settings screen has a dream painter row under the brain dial that open
   await settled();
   assert.equal(win.orCfg.painter.slug, 'x/t');
   assert.ok(painterRow(win.orCfg.painter).includes("couldn't save that, try again"));
+  // Arming a trial painter, and cancel, each clear the note.
+  painterTap('x/t', false);
+  assert.ok(!painterRow(win.orCfg.painter).includes("couldn't save that"));
+  painterTap('', false);
+  painterTap('x/p', false);
+  await settled();
+  assert.ok(painterRow(win.orCfg.painter).includes("couldn't save that"));
+  painterTap('', false);
+  assert.ok(!painterRow(win.orCfg.painter).includes("couldn't save that"));
+  painterTap('x/p', false);
+  await settled();
   answer = { ok: true, json: async () => ({ source: 'picked', slug: 'x/p', choices }) };
   painterTap('x/p', false);
   await settled();
@@ -205,6 +220,24 @@ test('the settings screen has a dream painter row under the brain dial that open
   painterTap('x/p', false); // and after a refusal too
   await settled();
   assert.equal(posts.length - sent, 3);
+  // A pick whose answer never comes is dropped after 20 s, as the page's other POSTs are: the note shows and the next tap goes out.
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  answer = { ok: true, json: async () => ({ source: 'picked', slug: 'x/q', choices }) };
+  painterTap('x/q', false);
+  await settled();
+  answer = (init) => new Promise((_, no) => init.signal?.addEventListener('abort', () => no(new Error('aborted'))));
+  painterTap('x/p', false);
+  t.mock.timers.tick(19999);
+  await settled();
+  painterTap('x/t', true); // still waiting: dropped
+  assert.deepEqual([posts.length - sent, W.note], [5, '']);
+  t.mock.timers.tick(1);
+  await settled();
+  assert.deepEqual([posts.length - sent, win.orCfg.painter.slug, W.note], [5, 'x/q', 'paint']);
+  answer = { ok: true, json: async () => ({ source: 'picked', slug: 'x/p', choices }) };
+  painterTap('x/p', false);
+  await settled();
+  assert.deepEqual([posts.length - sent, win.orCfg.painter.slug, W.note], [6, 'x/p', '']);
   // An origin from before the picker (no `choices`), as between a deploy's fast-forward and its restart: the row, nothing to pick.
   assert.ok(painterRow({ source: 'picked', slug: 'x/p' }).includes('<small>x/p, picked<br>'));
   assert.deepEqual(buttons(painterRow({ source: 'picked', slug: 'x/p' })), []);
