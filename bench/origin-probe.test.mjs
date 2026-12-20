@@ -228,8 +228,9 @@ test('a refusal, a link, an answer that is not a picture or not the shape asked,
     assert.equal(pictures().length, calls);
     assert.equal(read(), text);
   }
-  const { run, read, text } = await painterRig(t, { hang: true });
-  assert.equal(await run('x/listed', { limit: 50 }), 'not added: x/listed gave no answer at 21:9 within 0.05 s');
+  // The limit leaves the list read room under load; only the picture call runs it out.
+  const { run, read, text } = await painterRig(t, { hang: true, zdrDelay: 100 });
+  assert.equal(await run('x/listed', { limit: 500 }), 'not added: x/listed gave no answer at 21:9 within 0.5 s');
   assert.equal(read(), text);
 });
 
