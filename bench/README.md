@@ -567,8 +567,9 @@ can still be billed:
   Pictures then stay off until the server restarts: 503 `art_hold`, and one line on stderr.
 
 The page asks for at most about six pictures an hour, so only the moon button pressed again and again,
-or a bug, reaches the fuse. Ten calls cost about 70 cents on Nano Banana 2. The page's own breaker stops
-a phone asking for the rest of the UTC day after three dreams in a row with no picture.
+or a bug, reaches the fuse. Ten calls cost about 70 cents on Nano Banana 2. A refused call's log line
+names its guard: `refused: "art_busy"` or `"art_soon"`. The page's own breaker stops a phone asking for
+the rest of the UTC day after three dreams in a row with no picture.
 
 **What the page gets.**
 
@@ -580,8 +581,10 @@ a phone asking for the rest of the UTC day after three dreams in a row with no p
 | `DREAM_ART_PAINTER=off` | 503 `art_off` |
 | the guard | 429 `art_busy`, 429 `art_soon`, 503 `art_hold` |
 | OpenRouter fails, refuses, answers with a link, or takes over 25 s (the page gives up at 30) | 502 `art_down` |
+| a body that is not JSON (the page always sends JSON) | the server's generic 500 `{ok: false, error: "failed"}` |
 
-Every error is a bare tag, never OpenRouter's wording, which can echo the prompt. The call is dropped
+Every error but the last is a bare tag of the route's own, and none is OpenRouter's wording, which can
+echo the prompt. The call is dropped
 when the phone gives up. A test cuts the page's request code (`DreamHooks._paint`,
 `app/v3/dream-stage.js`) out of the page and compares the headers it sends and the fields it sends and
 reads with the route's own list, so a change to the page fails it.
