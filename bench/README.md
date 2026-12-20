@@ -262,7 +262,8 @@ unset k
 
 Optional: `ORIGIN_APP_DIR` (default `app/`), `ORIGIN_THIRD_PARTY_DIR` (default `bench/third-party/`,
 git-ignored), `ORIGIN_BRAIN_MAP` (default [origin-brain-map.json](origin-brain-map.json), the brain's
-list of slugs, below), `DREAM_ART_PAINTER` (the dream painter when none is picked, below). Then, on the
+list of slugs, below), `DREAM_ART_PAINTER` (the dream painter when none is picked, below),
+`ORIGIN_PAINTER_PICK` (default `bench/origin-painter-pick`, where the pick is kept). Then, on the
 computer that runs Tailscale, next to the bench's mapping on 443:
 
 ```bash
@@ -545,7 +546,7 @@ the log. Nothing is stored.
 **The painter.** The operator's pick from the painter list ([The painter dial](#the-painter-dial),
 below) when there is one. With no pick, `DREAM_ART_PAINTER` names an OpenRouter image model; unset, it
 is Nano Banana 2, `google/gemini-3.1-flash-image`, about 7 cents a picture ($0.067 on the recorded
-call); `off` turns pictures off. The painter is read on every call, by the route and by the config's
+call); `off` turns pictures off, whatever the pick. The painter is read on every call, by the route and by the config's
 `da`, so `off` and `da: 0` always agree; a page that already had pictures loads its dream stage once
 more, and from the next load is told the dream the old way. With `off` the server still starts, and its
 first lines name the painter, or `off`. A pick takes effect at the next call; a running server's
@@ -573,7 +574,7 @@ The page asks for at most about six pictures an hour, so only the moon button pr
 or a bug, reaches the fuse. The fuse counts calls, not money: a trip, ten calls, costs about 14 cents
 on FLUX.2 Klein, 70 cents on Nano Banana 2 and $2.10 on GPT Image 2 at high quality, by the painter
 (OpenRouter's own per-picture tests of 2026-09, untried here). Changing the pick never clears it; only a
-restart does. A refused call's log line names its guard: `refused: "art_busy"` or `"art_soon"`. The
+restart does. A refused call's log line carries the guard's tag in `refused`. The
 page's own breaker stops a phone asking for the rest of the UTC day after three dreams in a row with no
 picture.
 
@@ -648,8 +649,8 @@ any, `response_format: "b64_json"` and the route's provider block. A pass needs,
 - a 200 within 20 s, which leaves room under the route's 25 s;
 - `data[0].b64_json` that decodes to a PNG, JPEG or WebP picture within a tenth of the shape asked
   (width over height);
-- OpenRouter's activity record of the call (`GET /api/v1/generation?id=<X-Generation-Id>`, asked again
-  up to five times while it is not there yet) naming a provider that OpenRouter's zero-retention list
+- OpenRouter's activity record of the call (`GET /api/v1/generation?id=<X-Generation-Id>`, asked five
+  times at most, 2 s apart, while it is not there yet) naming a provider that OpenRouter's zero-retention list
   (`GET /api/v1/endpoints/zdr`) has for that painter. This shows, per call, whether the Images API kept
   to the provider block.
 
@@ -657,7 +658,8 @@ The first failure stops the probe and the list is left as it was:
 
 | What happens | The probe |
 |---|---|
-| both calls pass | adds `"probed": {date, quality, calls: [{shape, ms, bytes, type, width, height, cost, generation, provider}, ...]}` to the entry; `cost` only when the answer has one |
+| both calls pass | adds `"probed": {date, quality, shapes, calls: [{shape, ms, bytes, type, width, height, cost, generation, provider}, ...]}` to the entry; `cost` only when the answer has one |
+| OpenRouter's zero-retention list cannot be read | adds nothing, before any picture is bought |
 | a painter not on the list | is tried at the page's shapes as they are, and on a pass goes on marked `"hand": true` |
 | OpenRouter answers anything but 200 (a 404 is expected when no endpoint meets the provider block; untried) | adds nothing, and prints the status and OpenRouter's answer |
 | no answer within 20 s, not a picture, or not the shape asked | adds nothing, and prints which |
@@ -676,8 +678,11 @@ node bench/origin-use.mjs off                                  # no pictures, no
 rm bench/origin-painter-pick                                   # back to DREAM_ART_PAINTER
 ```
 
-`use` refuses a painter that is not on the list with a passed probe. A pick file that names one anyway
-(by hand, or a painter later taken off the list) is answered 503 `art_off`. The origin's log line for
+`use` refuses a painter that is not on the list with a passed probe, or whose entry's quality or shapes
+were changed after it; such a change needs a new probe. A pick file that names one anyway (by hand, or a
+painter later taken off the list) is answered 503 `art_off`. `use` prints the file it wrote, so a pick
+made in another checkout, such as the probe's worktree, shows; the origin reads its own checkout's pick
+unless `ORIGIN_PAINTER_PICK` names another. `DREAM_ART_PAINTER=off` still turns pictures off whatever the pick. The origin's log line for
 each picture names the painter in `art`, and the page's record of its last picture keeps the `model`
 the origin answered with (`app/v3/dream-stage.js:1609`).
 
