@@ -4,11 +4,12 @@
 Description=GrowBot ear on 127.0.0.1:8178, started on the first call
 
 [Socket]
-# The address is named: a bare port listens on every address, and WSL forwards ports to Windows.
+# The address is named: a bare port listens on every address. WSL still forwards 127.0.0.1 to Windows'
+# own loopback, so programs on the Windows side reach it too.
 ListenStream=127.0.0.1:8178
 Service=growbot-whisper-proxy.service
-# The socket starts with the distro, when whisper is down: a GPU hold the ear left (a distro stop can skip
-# whisper's ExecStopPost) is lifted here.
+# systemd starts the socket only while the proxy is down, so whisper is down here too: a GPU hold the
+# ear left (a distro stop can skip whisper's ExecStopPost) is lifted here.
 WorkingDirectory=%h/growbot-bench
 Environment=NANOCLAW_DIR=%h/nanoclaw HOLD_COPY=%S/growbot-whisper-gpu-hold
 ExecStartPre=-/usr/bin/node bench/whisper-hold.mjs release
