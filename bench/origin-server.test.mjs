@@ -190,18 +190,21 @@ test('the settings screen has a dream painter row under the brain dial that open
   painterTap('x/p', false);
   await settled();
   assert.ok(!painterRow(win.orCfg.painter).includes("couldn't save that")); // the next pick that goes through clears it
-  // Two quick taps whose answers come back out of order: only the last tap's answer is drawn, a late success or a late refusal.
-  for (const late of [{ ok: true, json: async () => ({ source: 'picked', slug: 'x/q', choices }) }, { ok: false, status: 400 }]) {
-    let answerFirst;
-    answer = new Promise((r) => (answerFirst = r));
-    painterTap('x/q', false);
-    answer = { ok: true, json: async () => ({ source: 'picked', slug: 'x/p', choices }) };
-    painterTap('x/p', false);
-    await settled();
-    answerFirst(late);
-    await settled();
-    assert.deepEqual([win.orCfg.painter.slug, W.note], ['x/p', ''], String(late.ok));
-  }
+  // One pick in flight at a time: a tap while one is on its way sends nothing, so the row draws the pick file's last write.
+  const sent = posts.length;
+  let answerFirst;
+  answer = new Promise((r) => (answerFirst = r));
+  painterTap('x/q', false);
+  painterTap('x/p', false); // dropped: x/q is still on its way
+  answerFirst({ ok: true, json: async () => ({ source: 'picked', slug: 'x/q', choices }) });
+  await settled();
+  assert.deepEqual([posts.length - sent, win.orCfg.painter.slug, W.note], [1, 'x/q', '']);
+  answer = { ok: false, status: 400 };
+  painterTap('x/p', false); // answered, so the next tap goes out
+  await settled();
+  painterTap('x/p', false); // and after a refusal too
+  await settled();
+  assert.equal(posts.length - sent, 3);
   // An origin from before the picker (no `choices`), as between a deploy's fast-forward and its restart: the row, nothing to pick.
   assert.ok(painterRow({ source: 'picked', slug: 'x/p' }).includes('<small>x/p, picked<br>'));
   assert.deepEqual(buttons(painterRow({ source: 'picked', slug: 'x/p' })), []);
