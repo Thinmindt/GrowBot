@@ -163,8 +163,11 @@ export async function probePainter(slug, { base, key, list, limit = PROBE_MS, wa
   return `added ${slug}: ${calls.map((c) => `${c.shape} ${c.width}x${c.height} in ${(c.ms / 1000).toFixed(1)} s from ${c.provider}`).join(', ')}`;
 }
 
+// The command line: --painter <slug> probes a painter for the painter list, a bare slug a brain model.
+export function main([first, slug], call, lists = { brain: LIST, painters: PAINTERS }) {
+  return first === '--painter' ? probePainter(slug, { ...call, list: lists.painters }) : probe(first, { ...call, list: lists.brain });
+}
+
 if (path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const [first, slug] = process.argv.slice(2);
-  const call = { base: OPENROUTER_BASE, key: process.env.OPENROUTER_API_KEY };
-  console.log(first === '--painter' ? await probePainter(slug, { ...call, list: PAINTERS }) : await probe(first, { ...call, list: LIST }));
+  console.log(await main(process.argv.slice(2), { base: OPENROUTER_BASE, key: process.env.OPENROUTER_API_KEY }));
 }

@@ -5,7 +5,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { probe, probePainter, pictureSize } from './origin-probe.mjs';
+import { probe, probePainter, pictureSize, main } from './origin-probe.mjs';
 import { AS_ASKED } from './origin-dream-art.mjs';
 import { PRIVACY } from './origin-brain.mjs';
 
@@ -34,8 +34,9 @@ async function rig(t, statuses, hold = 1) {
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const list = path.join(dir, 'origin-brain-map.json');
   fs.writeFileSync(list, LIST);
-  const run = (slug) => probe(slug, { base: `http://127.0.0.1:${or.address().port}/api/v1`, key: 'test-key', list });
-  return { run, seen, read: () => fs.readFileSync(list, 'utf8') };
+  const base = `http://127.0.0.1:${or.address().port}/api/v1`;
+  const run = (slug) => probe(slug, { base, key: 'test-key', list });
+  return { run, seen, base, list, read: () => fs.readFileSync(list, 'utf8') };
 }
 
 test('a model that answers with reasoning off goes on the list marked hand, with the call; the lines there stay as they were', async (t) => {
@@ -162,10 +163,20 @@ async function painterRig(t, { images = byShape, served = () => 'Google', late =
   const text = JSON.stringify(PAINTERS, null, 2) + '\n';
   fs.writeFileSync(list, text);
   const waits = [];
-  const run = (slug, more) => probePainter(slug, { base: `http://127.0.0.1:${or.address().port}/api/v1`, key: 'test-key', list, limit, wait: async (ms) => waits.push(ms), ...more });
+  const base = `http://127.0.0.1:${or.address().port}/api/v1`;
+  const run = (slug, more) => probePainter(slug, { base, key: 'test-key', list, limit, wait: async (ms) => waits.push(ms), ...more });
   const pictures = () => seen.filter((s) => s.path === '/api/v1/images');
-  return { run, seen, pictures, waits, text, read: () => fs.readFileSync(list, 'utf8') };
+  return { run, seen, pictures, waits, text, base, list, read: () => fs.readFileSync(list, 'utf8') };
 }
+
+test('the command line probes a painter for the painter list with --painter, and a brain model for the brain list without', async (t) => {
+  const brain = await rig(t, [200]);
+  const painter = await painterRig(t, { zdr: 'down' });
+  const lists = { brain: brain.list, painters: painter.list };
+  assert.equal(await main(['--painter', 'x/listed'], { base: painter.base, key: 'test-key' }, lists), "not added: OpenRouter's zero-retention list could not be read");
+  assert.match(await main(['x/new'], { base: brain.base, key: 'test-key' }, lists), /^added x\/new/);
+  assert.ok(Object.hasOwn(JSON.parse(brain.read()), 'x/new'));
+});
 
 test('a painter that passes both calls gets its probe on its own entry: shape, time, bytes, size, cost, date, quality, and who served each', async (t) => {
   const { run, seen, pictures, read } = await painterRig(t);
