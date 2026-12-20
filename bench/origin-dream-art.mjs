@@ -7,7 +7,7 @@
  * go to OpenRouter and the provider it routes to, never to the log. A runaway guard sits in front of
  * every call: one at a time, a gap between calls, and an hourly fuse that holds pictures off until
  * the server restarts. The painter is the operator's pick from the painter list, or with no pick the
- * one DREAM_ART_PAINTER names. See bench/README.md, "Dream pictures" and "The painter dial".
+ * one DREAM_ART_PAINTER names, if it is on the list. See bench/README.md, "Dream pictures" and "The painter dial".
  */
 
 import fs from 'node:fs';
@@ -68,19 +68,23 @@ export function probedPainter(list, slug) {
   return same ? { model: slug, shapes: entry.shapes, quality: entry.quality, ...(entry.trial && { trial: true }) } : null;
 }
 
-// The painter for this call, read on every call so a pick needs no restart and the route and the
-// config's `da` agree. DREAM_ART_PAINTER=off is none, whatever the pick. Otherwise, with no pick
-// file, the environment's; with one, the pick if it is a probed painter, and `off` or any other pick
-// is none.
+// The painter for this call and where it came from, read on every call so a pick needs no restart
+// and the route and the config agree. `painter` is what the route paints with, or none; `source` is
+// `picked` (a probed painter from the pick file), `default` (no pick file: the environment's painter,
+// if it is on the list) or `none`, with the `cause`; `slug` names the painter meant, where there is one.
 export function painterFor(env, list, pickFile) {
-  if (env.DREAM_ART_PAINTER === 'off') return null;
+  if (env.DREAM_ART_PAINTER === 'off') return { source: 'none', cause: 'env_off' };
   let pick;
   try {
     pick = fs.readFileSync(pickFile, 'utf8').trim();
   } catch {
-    return painterFromEnv(env);
+    const painter = painterFromEnv(env);
+    const slug = painter.model;
+    return list[slug] ? { source: 'default', slug, painter } : { source: 'none', cause: 'not_listed', slug };
   }
-  return probedPainter(list, pick);
+  if (pick === 'off') return { source: 'none', cause: 'pick_off' };
+  const painter = probedPainter(list, pick);
+  return painter ? { source: 'picked', slug: pick, painter } : { source: 'none', cause: 'not_probed', slug: pick };
 }
 
 // Counts calls sent, not pictures delivered: a call the phone gave up on can still be billed.
@@ -174,7 +178,7 @@ export async function dreamArt(res, raw, headers, { choosePainter, guard, base, 
   if (headers['x-openrouter-key'] !== undefined) return answer(res, 501, { error: 'no_own_key' });
   const ask = JSON.parse(raw);
   if (!validAsk(ask)) return answer(res, 400, { error: 'bad_request' });
-  const chosen = choosePainter();
+  const chosen = choosePainter().painter;
   if (!chosen) return answer(res, 503, { error: 'art_off' });
   Object.assign(note, { art: chosen.model, aspect: ask.aspectRatio, panels: ask.script.panels.length });
   const refused = guard.take();

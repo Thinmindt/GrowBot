@@ -330,7 +330,7 @@ refused); and a GET that names an Origin must name that one.
 
 | Path | Answer |
 |---|---|
-| `GET /api/config` | `{ok, fast, active, dream, fallback, fe: 0, da, updatedAt}`, every lane `google/gemini-3.8-flash`, `da` 1 while there is a dream painter and 0 when it is off, `updatedAt` the server's start. Never `raw`, `bld`, `wall`, `fishwa` or `fellBack`. |
+| `GET /api/config` | `{ok, fast, active, dream, fallback, fe: 0, da, painter, updatedAt}`, every lane `google/gemini-3.8-flash`, `da` 1 while there is a dream painter and 0 when it is off, `painter` the dream painter for the phone's settings screen ([The painter dial](#the-painter-dial)), `updatedAt` the server's start. Never `raw`, `bld`, `wall`, `fishwa` or `fellBack`. |
 | `POST /api/device` | a new random token and device id; nothing checks them later |
 | `GET /api/device` | `{ok: true, hasPass: true}`, and no money fields |
 | `/api/hit`, `/api/ev` | 204, nothing kept |
@@ -545,7 +545,8 @@ the log. Nothing is stored.
 **The painter.** The operator's pick from the painter list ([The painter dial](#the-painter-dial),
 below) when there is one. With no pick, `DREAM_ART_PAINTER` names an OpenRouter image model; unset, it
 is Nano Banana 2, `google/gemini-3.1-flash-image`, about 7 cents a picture ($0.067 on the recorded
-call); `off` turns pictures off, whatever the pick. The painter is read on every call, by the route and by the config's
+call). It must be a painter on the list, probed or not: one that is not means no pictures. `off` turns
+pictures off, whatever the pick. The painter is read on every call, by the route and by the config's
 `da`, so `off` and `da: 0` always agree; a page that already had pictures loads its dream stage once
 more, and from the next load is told the dream the old way. With `off` the server still starts, and its
 first lines name the painter, or `off`. A pick takes effect at the next call; a running server's
@@ -696,6 +697,21 @@ made in another checkout, such as the probe's worktree, shows; the origin reads 
 pick. `DREAM_ART_PAINTER=off` still turns pictures off whatever the pick. The origin's log line for
 each picture names the painter in `art`. The page keeps the `model` the origin answered with in its
 record of the last picture (`app/v3/dream-stage.js:1609`), in memory; it is not shown on screen.
+
+**On the phone.** The settings screen (the 🧠 panel's Settings tab) has a "dream painter" row under "the
+brain dial", from the config's `painter`, as it stood when the page loaded:
+
+| `painter` | The row |
+|---|---|
+| `{source: "picked", slug}` | `<slug>, picked on the computer` |
+| `{source: "default", slug}` | `<slug>: the fallback, because nothing is picked` |
+| `{source: "none", cause: "env_off"}` | `no dream pictures: DREAM_ART_PAINTER is off` |
+| `{source: "none", cause: "pick_off"}` | `no dream pictures: the pick is off` |
+| `{source: "none", cause: "not_probed", slug}` | `no dream pictures: the pick, <slug>, has no passing probe` |
+| `{source: "none", cause: "not_listed", slug}` | `no dream pictures: <slug> is not on the painter list` |
+
+An origin that sends no `painter`, such as growbot.dev, shows no row. The row is the fork's own change to
+Brit's page; a test in `origin-server.test.mjs` fails if a later copy of the page drops it.
 
 **What a pick costs the phone.** A painter that passes the probe can still fail dreams: the probe's
 prompt is neutral, painters filter content differently, and a slow one's speed varies. Three dreams in a

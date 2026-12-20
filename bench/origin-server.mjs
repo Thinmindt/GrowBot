@@ -17,7 +17,8 @@
  *   with OPENROUTER_API_KEY in the environment. Optional: ORIGIN_APP_DIR (default app/),
  *   ORIGIN_THIRD_PARTY_DIR (default bench/third-party), ORIGIN_BRAIN_MAP (default bench/origin-brain-map.json),
  *   DREAM_ART_PAINTER (an OpenRouter image model, default google/gemini-3.1-flash-image, or off), the
- *   painter when there is no pick from the painter list (bench/origin-use.mjs), and off whatever the pick.
+ *   painter when there is no pick from the painter list (bench/origin-use.mjs) if it is on that list,
+ *   and off whatever the pick.
  *   The tests set ORIGIN_PAINTER_PICK to keep their pick apart from the checkout's; on the box it stays
  *   unset, since bench/origin-use.mjs writes only bench/origin-painter-pick.
  */
@@ -99,12 +100,13 @@ export function guard({ method, host, origin }, opts) {
   return null;
 }
 
-// Exactly eight keys. `updatedAt` must be there and nonzero: the page reads its fleet flags only
+// Exactly nine keys. `updatedAt` must be there and nonzero: the page reads its fleet flags only
 // from an answer that has it. `da` is 1 while there is a painter: the page loads its dream stage on
-// the next load after it stores that. Never `raw` (redaction off on any origin), `bld` (build
-// reloads), `wall`, `fishwa` or `fellBack`.
-export function configAnswer(updatedAt, painter) {
-  return { ok: true, fast: CONFIG_SLUG, active: CONFIG_SLUG, dream: CONFIG_SLUG, fallback: CONFIG_SLUG, fe: 0, da: painter ? 1 : 0, updatedAt };
+// the next load after it stores that. `painter` is the dream painter's slug and source, or its cause
+// when there is none, for the settings screen's painter line (`fallback` is the brain's). Never
+// `raw` (redaction off on any origin), `bld` (build reloads), `wall`, `fishwa` or `fellBack`.
+export function configAnswer(updatedAt, { painter, ...named }) {
+  return { ok: true, fast: CONFIG_SLUG, active: CONFIG_SLUG, dream: CONFIG_SLUG, fallback: CONFIG_SLUG, fe: 0, da: painter ? 1 : 0, painter: named, updatedAt };
 }
 
 function sendText(res, status, text) {
@@ -240,8 +242,8 @@ async function api(req, res, url, opts, note) {
   return sendJson(res, 501, { error: 'not_here' });
 }
 
-// `choosePainter` is asked on every call; with none passed there are no dream pictures.
-export function createOriginServer({ originUrl, appDir, thirdPartyDir, store, brainMap, brainBase, brainKey, whisperUrl, choosePainter = () => null, artGuard = createArtGuard() }) {
+// `choosePainter` (painterFor's answer) is asked on every call; with none passed there are no dream pictures.
+export function createOriginServer({ originUrl, appDir, thirdPartyDir, store, brainMap, brainBase, brainKey, whisperUrl, choosePainter = () => ({ source: 'none' }), artGuard = createArtGuard() }) {
   const u = new URL(originUrl);
   const opts = {
     host: u.host,
@@ -320,6 +322,6 @@ if (path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   server.listen(Number(env.ORIGIN_PORT), '127.0.0.1', () => {
     const { address, port } = server.address();
     console.log(`creature origin on ${address}:${port} for ${new URL(env.ORIGIN_URL).origin}`);
-    console.log(`dream pictures: ${choosePainter()?.model ?? 'off'}`);
+    console.log(`dream pictures: ${choosePainter().painter?.model ?? 'off'}`);
   });
 }
