@@ -93,8 +93,8 @@ export function pictureSize(b) {
   return null;
 }
 
-// The provider OpenRouter's activity record names for a call. The record can lag the call, so it is
-// asked for five times at most, 2 s apart.
+// The provider OpenRouter's activity record names for a call. The record can lag the call by more than
+// 8 s (seen 2026-12-20), so it is asked for five times at most, 10 s apart.
 async function servedBy(base, key, id, wait, limit) {
   for (let tries = 1; ; tries++) {
     let why;
@@ -106,7 +106,7 @@ async function servedBy(base, key, id, wait, limit) {
       why = 'no answer';
     }
     if (tries === 5) return `no record (${why})`;
-    await wait(2000);
+    await wait(10000);
   }
 }
 
