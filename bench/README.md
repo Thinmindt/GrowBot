@@ -212,7 +212,7 @@ citing the line that writes it: the walk header's eight and the snapshot's at ea
 have no list yet, so all their dropped keys are unlisted. A rise in a place's unlisted count says the
 page writes a key nobody has decided on.
 
-The tables and the key list were read from commit `6ccbc4b1` of this fork (`tables` in the summary
+The tables and the key list were read from commit `766af4d5` of this fork (`tables` in the summary
 and on each session row), from five files (`FROM_FILES`), so a code the page adds later shows up as a
 rise in `other`. A test compares those files' git hashes at HEAD with their hashes at that commit and
 fails when any differs; the tables and the key list are then read again and the commit moves for all
