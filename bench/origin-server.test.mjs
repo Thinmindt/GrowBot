@@ -222,7 +222,7 @@ test('a pick from the phone: a probed painter on the server\'s list is written a
   let env = {};
   const { port } = await start(t, { painters, pickFile, choosePainter: () => painterFor(env, painters, pickFile) });
   const choices = [{ slug: 'x/p' }, { slug: 'x/t', trial: true }];
-  const pick = (body, headers) => request(port, write('POST', '/api/painter', body, headers));
+  const pick = (body, headers, method = 'POST') => request(port, write(method, '/api/painter', body, headers));
   const answered = async (res) => [res.status, JSON.parse(res.text)];
 
   assert.deepEqual(await answered(await pick('{"slug":"x/t"}')), [200, { source: 'picked', slug: 'x/t', choices }]);
@@ -240,9 +240,10 @@ test('a pick from the phone: a probed painter on the server\'s list is written a
     ['not JSON', 'x/p', 400],
     ['a body over the cap', JSON.stringify({ slug: 'x/p', pad: 'p'.repeat(CAPS.painter) }), 413],
     ['no Origin', '{"slug":"x/p"}', 403, { origin: undefined }],
+    ['a GET, which the guard lets through with no Origin', '{"slug":"x/p"}', 501, { origin: undefined }, 'GET'],
   ];
-  for (const [what, body, status, headers] of refusals) {
-    assert.equal((await pick(body, headers)).status, status, what);
+  for (const [what, body, status, headers, method] of refusals) {
+    assert.equal((await pick(body, headers, method)).status, status, what);
     assert.deepEqual(fs.readFileSync(pickFile), before, what);
   }
 
