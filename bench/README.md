@@ -278,6 +278,8 @@ creature again.
 `c331e9ca30b539cb5104150cabd654b6d6cd011c`, built with CUDA and run on the GPU with `ggml-large-v3-turbo.bin`
 and Silero voice detection (`--vad`). Under WSL the CUDA toolkit comes from NVIDIA's WSL-Ubuntu repository
 (toolkit 13.3 here), with no Linux display driver: the card is reached through the Windows driver.
+Installed as user units, it starts on the first hearing call and stops after 10 idle minutes
+([The ear on demand](#the-ear-on-demand), below).
 
 The detector cuts silence and noise out before whisper sees the clip. Without it, turbo heard a clip of digital
 silence as " Thank you."; with it, silence and each of twelve synthetic noise clips (room tone, fan, breath, taps,
@@ -810,11 +812,101 @@ line in place a deploy would bring the service back. Then "Run it" above. To rem
 also remove the unit file, its drop-in folder `/etc/systemd/system/growbot-origin@<user>.service.d`
 if "Optional settings" made one, and the credential file, then run `systemctl daemon-reload`.
 
+### The ear on demand
+
+Three user units, run as the bench's user, start the ear on Sprout's first hearing call and stop it
+after 10 minutes with no call:
+
+- [growbot-whisper.socket](growbot-whisper.socket) listens on `127.0.0.1:8178`, the origin's
+  `WHISPER_URL`, from the time the distro starts (the user's linger starts the user's units then). The
+  address is named: a bare port would listen on every address. WSL still forwards `127.0.0.1` to
+  Windows' own loopback, so programs on the Windows side reach the ear too.
+- The first connection starts [growbot-whisper-proxy.service](growbot-whisper-proxy.service),
+  `systemd-socket-proxyd`, which starts [growbot-whisper.service](growbot-whisper.service) and passes
+  each call to it on `127.0.0.1:8179`. The proxy exits after 10 minutes with no connection open; whisper,
+  needed by nothing then, stops, and the card's memory is free again.
+- growbot-whisper.service runs the launch line above, on port 8179:
+  `~/whisper.cpp/build-cuda/bin/whisper-server -m ~/whisper.cpp/models/ggml-large-v3-turbo.bin --vad -vm ~/whisper.cpp/models/ggml-silero-v6.2.0.bin --host 127.0.0.1 --port 8179 -t 8 -fa`.
+  whisper opens its port once the model is loaded, and the unit counts as started only when the port
+  answers, so the first call waits in the proxy instead of failing. That first call after a stop is a
+  cold call: an 11 s clip through the origin took 2.6 s with the card free and 5.8 s with a GPU run
+  filling it (2026-12-20). The page waits 8 s for a hearing call when the origin is its main hearing
+  lane and 12 s when it is the backup (`_lease` in [app/v3/next.html](../app/v3/next.html)). Each heard
+  line starts the 10 minutes again. A kill of any kind starts whisper again (`Restart=always`); the proxy's
+  `Restart=on-failure` lets its idle exit stand.
+
+**The GPU hold.** While whisper is up, the seats' GPU runs give way to it. Whisper's unit sets
+NanoClaw's operator hold ([whisper-hold.mjs](whisper-hold.mjs) `take`, which runs
+`pnpm exec tsx scripts/playground-gpu-hold.ts on` in `~/nanoclaw`): a new `--gpu` run is refused, and a
+run already going stops at the end of its grace (300 s unless NanoClaw sets another). So any wake,
+however short, ends a running GPU job, since lifting the hold does not cancel a stop time already set;
+and anything that can make the origin hear (any device on the tailnet) or reach port 8178 (any program
+on the Windows side) can take the card from the seats.
+
+- **Ownership.** The hold is one file, `~/nanoclaw/data/playground-gpu-hold`, which the operator also
+  sets by hand, and NanoClaw's `on` overwrites it. So the ear sets it only if no hold is on, keeps a copy
+  of the file it set in `~/.local/state/growbot-whisper-gpu-hold`, and lifts it (`release`, in
+  `ExecStopPost`, which runs after a crash too) only while the file still matches the copy. A hold set
+  by hand before the ear woke, or set again while it was up, stays on.
+- **At boot** the socket runs `release` once before it listens: the hold outlasts a restart, and a
+  distro stop can skip whisper's `ExecStopPost`. systemd starts the socket only while the proxy is
+  down, so this never lifts the hold of an ear that is up.
+- A failure to set the hold is logged and whisper starts anyway.
+- The hold is NanoClaw's interface, not this repository's. The live test that showed it working
+  (growbot-40) is its pin: run it again when NanoClaw changes the hold.
+
+Each start, stop, restart and hold line is in the journal:
+`journalctl --user -u growbot-whisper.socket -u growbot-whisper-proxy -u growbot-whisper`. whisper's own
+lines reach it late, in blocks; each hearing call is in the origin's journal as it happens.
+
+To install, as the bench's user. The `pkill` line stops a whisper started by hand. For up to a minute
+after it stops, the connections it closed still hold port 8178, and nothing can listen there until they
+are gone; the `while` line waits for that.
+
+```bash
+cd ~/growbot-bench
+pkill -f 'whisper-server .*--port 8178' || true
+cp bench/growbot-whisper.socket bench/growbot-whisper-proxy.service bench/growbot-whisper.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+while ss -tan '( sport = :8178 )' | grep -q 8178; do sleep 1; done
+systemctl --user enable --now growbot-whisper.socket
+systemctl --user is-active growbot-whisper.socket     # active
+```
+
+They are copies, like the origin's unit: a change to one takes effect after it is copied again,
+`systemctl --user daemon-reload` runs, and the ear is stopped with `systemctl --user stop
+growbot-whisper-proxy.service` (the next call starts the new one). After a change to the socket, stop
+both at once, then start the socket: `systemctl --user stop growbot-whisper.socket
+growbot-whisper-proxy.service`, then `systemctl --user start growbot-whisper.socket`. systemd refuses to
+start the socket while the proxy is up and leaves it inactive, so a call between stopping the proxy alone
+and restarting the socket would leave nothing listening once the proxy idles out.
+
+The deploy asks `systemctl --user is-active growbot-whisper.socket` before anything else and, when it is
+not active, says so in one line and goes on; it never connects to the port, since a connection wakes
+whisper.
+
+To change the model, put the new launch line (either way back above, on port 8179) in a drop-in, which
+a new copy of the unit leaves in place: `~/.config/systemd/user/growbot-whisper.service.d/model.conf`
+holding `[Service]`, an empty `ExecStart=`, then `ExecStart=<the new line>`. Then `systemctl --user
+daemon-reload` and stop the proxy as above.
+
+**Back to starting it by hand:** `systemctl --user disable --now growbot-whisper.socket` and
+`systemctl --user stop growbot-whisper-proxy.service growbot-whisper.service` (whisper's stop lifts the
+hold if it is the ear's), wait for port 8178 as in the install (`while ss -tan '( sport = :8178 )' | grep -q
+8178; do sleep 1; done`), then start it on port 8178 as above, kept running after the shell ends:
+`setsid -f bash -c 'exec <the launch line> >> ~/growbot-whisper.log 2>&1'`. Started by hand it does not
+set the hold, and after each restart of Windows or the distro it has to be started again. To remove the
+units too, delete the three files from `~/.config/systemd/user/` and run `systemctl --user daemon-reload`.
+
 ## Tests
 
 ```bash
 node --test bench/*.test.mjs
 ```
+
+The ear's hold step is tested on a hold file in a temporary folder, with a stand-in for NanoClaw's hold
+script, and once against a missing install, where the step must fail and name the cause; the units
+themselves were tested live (growbot-40).
 
 The watch filter's tests use only the made-up files in `bench/fixtures/watch/`, in the page's own
 shapes. The planted-string test adds sentences, zero-width and Unicode tag characters and emoji to

@@ -72,6 +72,7 @@ async function setup(t) {
       within: 3000,
       say: (line) => r.lines.push(line),
       restart: () => r.restart(),
+      earUp: () => true,
       ...opts,
     });
   return r;
@@ -107,6 +108,20 @@ test('failing tests on the fetched commit leave HEAD and the service alone and a
   const fixed = r.push(PASS);
   assert.equal(await r.deploy(), 0);
   assert.deepEqual([r.head(), r.restartedOn], [fixed, fixed]);
+});
+
+test('an ear socket that is not active is named, and the deploy goes on; an active one is not mentioned', async (t) => {
+  const r = await setup(t);
+  r.push(PASS + '// next\n');
+
+  assert.equal(await r.deploy({ earUp: () => false }), 0);
+  assert.equal(r.lines[0], 'growbot-whisper.socket is not active: Sprout cannot hear (the deploy goes on)');
+  assert.match(r.lines.at(-1), /^deployed /);
+
+  r.lines.length = 0;
+  r.push(PASS + '// again\n');
+  assert.equal(await r.deploy(), 0);
+  assert.equal(r.lines.length, 1);
 });
 
 test('a live tree with commits of its own is refused before the tests', async (t) => {
