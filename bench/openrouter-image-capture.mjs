@@ -45,7 +45,12 @@ export async function captureImage(base, key, model) {
 }
 
 if (path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const record = await captureImage(OPENROUTER_BASE, process.env.OPENROUTER_API_KEY, painterFromEnv(process.env).model);
+  const painter = painterFromEnv(process.env);
+  if (!painter) {
+    console.log('nothing recorded: DREAM_ART_PAINTER is off; unset it, or name a model, to record one picture');
+    process.exit(0);
+  }
+  const record = await captureImage(OPENROUTER_BASE, process.env.OPENROUTER_API_KEY, painter.model);
   fs.mkdirSync(path.dirname(OUT), { recursive: true });
   fs.writeFileSync(OUT, JSON.stringify(record, null, 2) + '\n');
   console.log(`wrote ${path.relative(process.cwd(), OUT)}: ${record.status} in ${record.ms} ms from ${record.provider}, generation ${record.generation}`);
