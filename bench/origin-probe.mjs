@@ -9,7 +9,8 @@
  * With --painter, it tries a dream painter instead: two pictures, at the page's widest and tallest
  * shapes, asked as the route asks. It records the painter's probe on bench/origin-painters.json only
  * if both answer in time with a picture of the shape asked, and OpenRouter's record of each call shows
- * a provider on its zero-retention list. See bench/README.md, "The painter dial".
+ * a provider on its zero-retention list (not asked of an entry marked `"trial": true`). See
+ * bench/README.md, "The painter dial".
  *
  * Usage: OPENROUTER_API_KEY in the environment, then node bench/origin-probe.mjs <slug>, or
  * node bench/origin-probe.mjs --painter <slug>, in a feature-branch worktree, never the live bench
@@ -123,7 +124,7 @@ async function zeroRetention(base, limit) {
 // and goes on marked `hand`.
 export async function probePainter(slug, { base, key, list, limit = PROBE_MS, wait = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
   const entry = JSON.parse(fs.readFileSync(list, 'utf8'))[slug] ?? { hand: true, shapes: AS_ASKED };
-  const painter = { model: slug, shapes: entry.shapes, quality: entry.quality };
+  const painter = { model: slug, shapes: entry.shapes, quality: entry.quality, trial: entry.trial };
   // Read first: with no list to check against, no picture is bought.
   const zdr = await zeroRetention(base, limit);
   if (!zdr) return "not added: OpenRouter's zero-retention list could not be read";
@@ -149,7 +150,8 @@ export async function probePainter(slug, { base, key, list, limit = PROBE_MS, wa
     if (!nearShape(size.width, size.height, shape)) return `not added: asked for ${shape}, the picture is ${size.width}x${size.height}`;
     const generation = res.headers.get('x-generation-id');
     const provider = await servedBy(base, key, generation, wait, limit);
-    if (!zdr.some((e) => e.model_id === slug && e.provider_name === provider)) {
+    // A trial painter has no zero-retention provider to hold it to; its record still names who painted.
+    if (!entry.trial && !zdr.some((e) => e.model_id === slug && e.provider_name === provider)) {
       return `refused: OpenRouter's record of the call at ${shape} (${generation}) shows ${provider}, not a zero-retention provider of ${slug}`;
     }
     calls.push({ shape, ms, bytes: bytes.length, ...size, cost: answer.usage?.cost, generation, provider });
@@ -157,10 +159,11 @@ export async function probePainter(slug, { base, key, list, limit = PROBE_MS, wa
 
   // Read again: another probe may have written the list while this one waited on OpenRouter.
   const now = JSON.parse(fs.readFileSync(list, 'utf8'));
-  // The quality and shapes asked go in the record: an entry edited after it is not picked (probedPainter).
-  now[slug] = { ...entry, probed: { date: new Date().toISOString().slice(0, 10), quality: entry.quality, shapes: entry.shapes, calls } };
+  // The quality, shapes and trial mark asked go in the record: an entry edited after it is not picked (probedPainter).
+  now[slug] = { ...entry, probed: { date: new Date().toISOString().slice(0, 10), quality: entry.quality, shapes: entry.shapes, trial: entry.trial, calls } };
   fs.writeFileSync(list, JSON.stringify(now, null, 2) + '\n');
-  return `added ${slug}: ${calls.map((c) => `${c.shape} ${c.width}x${c.height} in ${(c.ms / 1000).toFixed(1)} s from ${c.provider}`).join(', ')}`;
+  const trial = entry.trial ? ' (trial: no zero retention)' : '';
+  return `added ${slug}${trial}: ${calls.map((c) => `${c.shape} ${c.width}x${c.height} in ${(c.ms / 1000).toFixed(1)} s from ${c.provider}`).join(', ')}`;
 }
 
 // The command line: --painter <slug> probes a painter for the painter list, a bare slug a brain model.

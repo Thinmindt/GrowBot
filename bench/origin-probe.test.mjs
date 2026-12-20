@@ -111,6 +111,7 @@ const byShape = (body) => (body.aspect_ratio === '9:16' ? TALL : WIDE);
 const PAINTERS = {
   'x/listed': { shapes: { ...AS_ASKED, '21:9': '2:1' }, quality: 'low' },
   'x/other': { shapes: AS_ASKED },
+  'x/trial': { trial: true, shapes: AS_ASKED },
 };
 // OpenRouter's zero-retention list: the listed painter and the hand one on Google, and not x/nozdr.
 const ZDR = [
@@ -265,6 +266,14 @@ test('a call whose activity record does not show a zero-retention provider of th
   assert.equal(seen.filter((s) => s.path.startsWith('/api/v1/generation')).length, 6);
 });
 
+test('a painter marked trial is added whoever painted it, asked with no training but no zero-retention ask, and its record keeps the mark', async (t) => {
+  const { run, pictures, read } = await painterRig(t, { served: () => 'Seed' }); // Seed is on no zero-retention list
+  assert.match(await run('x/trial'), /^added x\/trial \(trial: no zero retention\): 21:9 1584x672 in \d+\.\d s from Seed, 9:16 768x1376 in \d+\.\d s from Seed$/);
+  for (const p of pictures()) assert.deepEqual(p.body.provider, { data_collection: 'deny' });
+  const { probed } = JSON.parse(read())['x/trial'];
+  assert.deepEqual([probed.trial, probed.calls.map((c) => c.provider)], [true, ['Seed', 'Seed']]);
+});
+
 test('a zero-retention list that cannot be read adds nothing, and no picture is bought', { timeout: 10000 }, async (t) => {
   for (const zdr of ['down', 'hang']) {
     const { run, pictures, read, text } = await painterRig(t, { zdr, limit: 200 });
@@ -278,7 +287,7 @@ test('two painters probed at once both keep their probe on the list', async (t) 
   const lines = await Promise.all(['x/listed', 'x/b'].map((slug) => run(slug)));
   assert.deepEqual(lines.map((l) => l.split(':')[0]), ['added x/listed', 'added x/b']);
   const after = JSON.parse(read());
-  assert.deepEqual([Object.keys(after), Boolean(after['x/listed'].probed), Boolean(after['x/b'].probed)], [['x/listed', 'x/other', 'x/b'], true, true]);
+  assert.deepEqual([Object.keys(after), Boolean(after['x/listed'].probed), Boolean(after['x/b'].probed)], [[...Object.keys(PAINTERS), 'x/b'], true, true]);
 });
 
 test('the size is read from the header of a PNG, a JPEG and each kind of WebP; anything else has none', () => {

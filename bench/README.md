@@ -556,7 +556,7 @@ environment does not change, so changing `DREAM_ART_PAINTER` means a restart.
 "deny", zdr: true}}`: the painter's `aspect_ratio` for the page's shape (from its list entry; the page's
 shape as it is for `DREAM_ART_PAINTER`'s painter), its `quality` only when its entry has one, the
 picture's bytes inline rather than a stored copy behind a link, and the brain's no-training,
-zero-retention routing. Whether the Images API honours that routing
+zero-retention routing (no training only for a trial painter: see "Trial painters" below). Whether the Images API honours that routing
 is what the day-1 call below checks. The answer's `data[0].b64_json` and `media_type` (PNG, JPEG or
 WebP) become the page's `dataUrl`, with the model and `usage.cost` when OpenRouter gives one. An answer
 with a `url` in place of the bytes is refused rather than fetched from a second host.
@@ -623,9 +623,10 @@ picks its own), and a route the phone could reach to pick one would be a way in.
 
 - **The painter list**, [origin-painters.json](origin-painters.json), apart from the brain's. Each
   entry maps the page's eight shapes to the `aspect_ratio` that painter is asked for, and may carry a
-  `quality`. It ships with Nano Banana 2 and Nano Banana 2 Flash-Lite
-  (`google/gemini-3.1-flash-lite-image`, about 3 cents a picture), each taking the page's shapes as
-  they are.
+  `quality`. It ships with Nano Banana 2, Nano Banana 2 Flash-Lite
+  (`google/gemini-3.1-flash-lite-image`, about 3 cents a picture) and Nano Banana 3
+  (`google/gemini-nano-banana-3`, about 4 cents), each taking the page's shapes as they are, and the
+  two trial painters below.
 - **The probe**, `origin-probe.mjs --painter <slug>`: two pictures, at 21:9 and 9:16, asked as the route
   asks them. It records its result on the painter's entry only if the painter passes.
 - **`use`**, `origin-use.mjs <painter>`, run in the live checkout: writes the pick to
@@ -657,17 +658,28 @@ The first failure stops the probe and the list is left as it was:
 
 | What happens | The probe |
 |---|---|
-| both calls pass | adds `"probed": {date, quality, shapes, calls: [{shape, ms, bytes, type, width, height, cost, generation, provider}, ...]}` to the entry; `cost` only when the answer has one |
+| both calls pass | adds `"probed": {date, quality, shapes, trial, calls: [{shape, ms, bytes, type, width, height, cost, generation, provider}, ...]}` to the entry; `cost` only when the answer has one, `trial` only on a trial painter |
 | OpenRouter's zero-retention list cannot be read | adds nothing, before any picture is bought |
 | a painter not on the list | is tried at the page's shapes as they are, and on a pass goes on marked `"hand": true` |
 | OpenRouter answers anything but 200 (a 404 is expected when no endpoint meets the provider block; untried) | adds nothing, and prints the status and OpenRouter's answer |
 | no answer within 20 s, not a picture, or not the shape asked | adds nothing, and prints which |
 | a link in place of the bytes | refuses the painter: fetching it would mean a second host |
-| the activity record shows a provider not on the zero-retention list for that painter, or no record | refuses the painter, and prints the provider |
+| the activity record shows a provider not on the zero-retention list for that painter, or no record | refuses the painter, and prints the provider; not asked of a trial painter (below) |
 
 On the zero-retention list as read on 2026-12-19, the painters with an entry were Google's (on
 Vertex, `provider_name` "Google") and Microsoft's (on Azure); FLUX.2 Klein and GPT Image 2 had none, so
 the probe would refuse them.
+
+**Trial painters.** An entry marked `"trial": true` is a painter the operator chose to try without a
+zero-retention provider. Its calls, from the probe and the route, ask only for no training
+(`provider: {data_collection: "deny"}`), so the dream's words may be kept by whoever paints them, under
+that provider's own terms. The probe does not hold its provider to the zero-retention list, but still
+records who painted each call, and its line says `(trial: no zero retention)`. The mark is part of the
+probe's record, so adding or removing it needs a new probe. A painter named by `DREAM_ART_PAINTER` is
+never a trial painter. The list ships two: Seedream 5.0 Flash (`bytedance-seed/seedream-5-0-flash`)
+and FLUX.2 Klein 4B (`black-forest-labs/flux.2-klein-4b`). Both passed a probe on 2026-12-20 under
+no-training alone, painted by ByteDance's Seed and by Black Forest Labs; their entries keep the times
+and costs.
 
 **Picking.** In the live checkout:
 
@@ -677,8 +689,8 @@ node bench/origin-use.mjs off                                  # no pictures, no
 rm bench/origin-painter-pick                                   # back to DREAM_ART_PAINTER
 ```
 
-`use` refuses a painter that is not on the list with a passed probe, or whose entry's quality or shapes
-were changed after it; such a change needs a new probe. A pick file that names one anyway (by hand, or a
+`use` refuses a painter that is not on the list with a passed probe, or whose entry's quality, shapes
+or trial mark were changed after it; such a change needs a new probe. A pick file that names one anyway (by hand, or a
 painter later taken off the list) is answered 503 `art_off`. `use` prints the file it wrote, so a pick
 made in another checkout, such as the probe's worktree, shows; the origin reads its own checkout's
 pick. `DREAM_ART_PAINTER=off` still turns pictures off whatever the pick. The origin's log line for

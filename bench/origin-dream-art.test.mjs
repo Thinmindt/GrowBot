@@ -207,14 +207,16 @@ test('the environment names the painter: the default, another model, or off', ()
 });
 
 // A painter list of the shipped shape, and a place for the pick, as the box has them beside each other.
-const probed = (entry) => ({ ...entry, probed: { date: '2026-12-19', quality: entry.quality, shapes: entry.shapes, calls: [] } });
+const probed = (entry) => ({ ...entry, probed: { date: '2026-12-19', quality: entry.quality, shapes: entry.shapes, trial: entry.trial, calls: [] } });
 const LISTED = {
   'x/wide': probed({ shapes: { ...AS_ASKED, '21:9': '2:1' }, quality: 'low' }),
   'x/plain': probed({ shapes: AS_ASKED }),
+  'x/trial': probed({ trial: true, shapes: AS_ASKED }),
   'x/untried': { shapes: AS_ASKED },
-  // Edited after their probe: a dearer quality, and a mapping the probe never asked.
+  // Edited after their probe: a dearer quality, a mapping the probe never asked, and a trial mark it never had.
   'x/dearer': { ...probed({ shapes: AS_ASKED, quality: 'low' }), quality: 'high' },
   'x/remapped': { ...probed({ shapes: AS_ASKED }), shapes: { ...AS_ASKED, '21:9': '2:1' } },
+  'x/marked': { ...probed({ shapes: AS_ASKED }), trial: true },
 };
 function dial(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'painter-dial-'));
@@ -243,12 +245,14 @@ test('the pick: with no pick file the environment\'s painter, and with one only 
   assert.deepEqual(now(), { model: 'x/env', shapes: AS_ASKED });
   assert.equal(use('x/wide', { list, pick }), `dream pictures are painted with x/wide from the next call (pick written to ${pick})`);
   assert.deepEqual(now(), { model: 'x/wide', shapes: LISTED['x/wide'].shapes, quality: 'low' });
+  use('x/trial', { list, pick });
+  assert.deepEqual(now(), { model: 'x/trial', shapes: AS_ASKED, quality: undefined, trial: true });
   // DREAM_ART_PAINTER=off still turns pictures off, a pick or none.
   assert.equal(painterFor({ DREAM_ART_PAINTER: 'off' }, painters, pick), null);
   assert.equal(use('off', { list, pick }), `dream pictures are off from the next call (pick written to ${pick})`);
   assert.equal(now(), null);
   // A pick written before its painter left the list, or by hand, or edited since its probe, is no painter.
-  for (const written of ['x/untried', 'x/gone', 'x/dearer', 'x/remapped']) {
+  for (const written of ['x/untried', 'x/gone', 'x/dearer', 'x/remapped', 'x/marked']) {
     fs.writeFileSync(pick, written + '\n');
     assert.equal(now(), null, written);
   }
@@ -276,13 +280,17 @@ test('the route reads the pick on every call with no restart; the guards hold ac
   assert.equal((await call(port)).json.model, 'x/wide');
   const { prompt: _, ...sent } = or.seen[1].body;
   assert.deepEqual(sent, { model: 'x/wide', aspect_ratio: '2:1', quality: 'low', n: 1, response_format: 'b64_json', provider: PRIVACY }); // its own shape and quality
+  use('x/trial', { list, pick });
+  now += GAP_MS;
+  assert.equal((await call(port)).json.model, 'x/trial');
+  assert.deepEqual(or.seen[2].body.provider, { data_collection: 'deny' }); // a trial painter: no training, but no zero-retention ask
   use('off', { list, pick });
   now += GAP_MS;
   assert.deepEqual(await call(port), { status: 503, json: { error: 'art_off' } });
   guard.hold('a test');
   use('x/plain', { list, pick });
   assert.deepEqual(await call(port), { status: 503, json: { error: 'art_hold' } }); // the latch outlives the change
-  assert.deepEqual(or.seen.map((s) => s.body.model), [DEFAULT_PAINTER_MODEL, 'x/wide']);
+  assert.deepEqual(or.seen.map((s) => s.body.model), [DEFAULT_PAINTER_MODEL, 'x/wide', 'x/trial']);
 });
 
 test('a person\'s own key, or a request not in the page\'s shape, is answered without a call, and the next dream is painted at the fewest and the most the page sends', async (t) => {
