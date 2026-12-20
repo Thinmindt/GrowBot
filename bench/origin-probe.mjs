@@ -20,7 +20,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { OPENROUTER_BASE, upstreamBody } from './origin-brain.mjs';
-import { AS_ASKED, PAINTERS, imagesBody, nearShape } from './origin-dream-art.mjs';
+import { AS_ASKED, PAINTERS, requestPicture, nearShape } from './origin-dream-art.mjs';
 
 const LIST = fileURLToPath(new URL('./origin-brain-map.json', import.meta.url));
 
@@ -115,12 +115,7 @@ export async function probePainter(slug, { base, key, list, limit = PROBE_MS, wa
     const started = Date.now();
     let res, text;
     try {
-      res = await fetch(base + '/images', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key },
-        body: JSON.stringify(imagesBody(painter, PROBE_PROMPT, shape)),
-        signal: AbortSignal.timeout(limit),
-      });
+      res = await requestPicture({ base, key, painter, prompt: PROBE_PROMPT, aspect: shape, signal: AbortSignal.timeout(limit) });
       text = await res.text();
     } catch {
       return `not added: ${slug} gave no answer at ${shape} within ${limit / 1000} s`;
