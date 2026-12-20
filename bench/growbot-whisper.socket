@@ -1,0 +1,17 @@
+# Sprout's ear on demand: this socket holds whisper's address while whisper is down, and the first
+# hearing call starts the proxy, which starts whisper. A user unit; see "The ear on demand" in README.md.
+[Unit]
+Description=GrowBot ear on 127.0.0.1:8178, started on the first call
+
+[Socket]
+# The address is named: a bare port listens on every address, and WSL forwards ports to Windows.
+ListenStream=127.0.0.1:8178
+Service=growbot-whisper-proxy.service
+# The socket starts with the distro, when whisper is down: a GPU hold the ear left (a distro stop can skip
+# whisper's ExecStopPost) is lifted here.
+WorkingDirectory=%h/growbot-bench
+Environment=NANOCLAW_DIR=%h/nanoclaw HOLD_COPY=%S/growbot-whisper-gpu-hold
+ExecStartPre=-/usr/bin/node bench/whisper-hold.mjs release
+
+[Install]
+WantedBy=sockets.target

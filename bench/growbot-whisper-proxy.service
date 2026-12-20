@@ -1,0 +1,12 @@
+# Started by growbot-whisper.socket: passes each call to whisper on 127.0.0.1:8179, starting whisper
+# first, and exits after 10 minutes with no connection. Whisper, no longer needed, then stops.
+[Unit]
+Description=GrowBot ear: the proxy to whisper, gone after 10 idle minutes
+Requires=growbot-whisper.service
+After=growbot-whisper.service
+
+[Service]
+ExecStart=/usr/lib/systemd/systemd-socket-proxyd --exit-idle-time=10min 127.0.0.1:8179
+# The idle exit is a clean exit: on-failure leaves the proxy down after it, where always would start it again
+# and keep whisper up.
+Restart=on-failure

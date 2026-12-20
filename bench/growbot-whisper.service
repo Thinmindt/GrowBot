@@ -1,0 +1,19 @@
+# whisper.cpp's server on the GPU, started by growbot-whisper-proxy.service and stopped when the proxy
+# is gone. While it is up, NanoClaw's GPU hold keeps the seats' GPU runs off the card.
+[Unit]
+Description=GrowBot ear: whisper.cpp on 127.0.0.1:8179, on the GPU
+StopWhenUnneeded=yes
+
+[Service]
+WorkingDirectory=%h/growbot-bench
+Environment=NANOCLAW_DIR=%h/nanoclaw HOLD_COPY=%S/growbot-whisper-gpu-hold
+# A failure to set the hold is logged ("-") and whisper starts anyway.
+ExecStartPre=-/usr/bin/node bench/whisper-hold.mjs take
+ExecStart=%h/whisper.cpp/build-cuda/bin/whisper-server -m %h/whisper.cpp/models/ggml-large-v3-turbo.bin \
+  --vad -vm %h/whisper.cpp/models/ggml-silero-v6.2.0.bin --host 127.0.0.1 --port 8179 -t 8 -fa
+# whisper opens its port once the model is loaded; until then the proxy holds the first call.
+ExecStartPost=/bin/bash -c 'until : 2>/dev/null </dev/tcp/127.0.0.1/8179; do sleep 0.1; done'
+# Runs after a crash too.
+ExecStopPost=/usr/bin/node bench/whisper-hold.mjs release
+# A kill of any kind starts it again; the stop the proxy's exit brings is a stop, which no Restart= undoes.
+Restart=always

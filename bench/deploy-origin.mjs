@@ -1,7 +1,8 @@
 // Deploys the creature origin from the live checkout it is run in: fetches, runs the bench tests on the
 // fetched commit in a separate worktree, and only if they pass fast-forwards the live tree, restarts the
 // service and checks that it answers. The origin serves app/ from the live tree on every request, so
-// moving the tree before the tests would put an untested page on the phone at once.
+// moving the tree before the tests would put an untested page on the phone at once. It also says when
+// the ear's socket unit is not active.
 //
 //   cd ~/growbot-bench && node bench/deploy-origin.mjs
 import { spawnSync } from 'node:child_process';
@@ -47,9 +48,10 @@ function answers({ port, host, since, within }) {
   });
 }
 
-// Returns the exit code. `restart` restarts the service; `say` gets the outcome line. A git failure
-// throws before the live tree moves.
-export async function deploy({ live, unit, port, host, restart, say, within = 10000 }) {
+// Returns the exit code. `restart` restarts the service; `earUp` says whether the ear's socket unit is
+// active; `say` gets the outcome line. A git failure throws before the live tree moves.
+export async function deploy({ live, unit, port, host, restart, earUp, say, within = 10000 }) {
+  if (!earUp()) say('growbot-whisper.socket is not active: Sprout cannot hear (the deploy goes on)');
   if (run('git', ['status', '--porcelain'], live)) {
     say(`the live tree has uncommitted changes: nothing fetched, ${unit} not restarted`);
     return 1;
@@ -110,6 +112,8 @@ if (path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
     port: 8791,
     host: `${new URL(BENCH_ORIGIN).hostname}:8443`,
     restart: () => run('sudo', ['-n', 'systemctl', 'restart', unit]),
+    // Asks systemd, never the port: a connection would wake whisper.
+    earUp: () => spawnSync('systemctl', ['--user', 'is-active', '--quiet', 'growbot-whisper.socket']).status === 0,
     say: console.log,
   });
 }
