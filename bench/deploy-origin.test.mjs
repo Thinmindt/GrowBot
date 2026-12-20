@@ -116,6 +116,7 @@ test('an ear socket that is not active is named, and the deploy goes on; an acti
 
   assert.equal(await r.deploy({ earUp: () => false }), 0);
   assert.equal(r.lines[0], 'growbot-whisper.socket is not active: Sprout cannot hear (the deploy goes on)');
+  assert.match(r.lines.at(-1), /^deployed /);
 
   r.lines.length = 0;
   r.push(PASS + '// again\n');
