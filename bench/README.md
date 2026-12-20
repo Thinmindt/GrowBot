@@ -855,13 +855,15 @@ Each start, stop, restart and hold line is in the journal:
 `journalctl --user -u growbot-whisper.socket -u growbot-whisper-proxy -u growbot-whisper`. whisper's own
 lines reach it late, in blocks; each hearing call is in the origin's journal as it happens.
 
-To install, as the bench's user, with no whisper started by hand (`ss -ltn 'sport = :8178'` lists
-nothing):
+To install, as the bench's user, after stopping a whisper started by hand. For up to a minute after it
+stops, the connections it closed still hold port 8178, and nothing can listen there until they are
+gone; the `while` line waits for that.
 
 ```bash
 cd ~/growbot-bench
 cp bench/growbot-whisper.socket bench/growbot-whisper-proxy.service bench/growbot-whisper.service ~/.config/systemd/user/
 systemctl --user daemon-reload
+while ss -tan '( sport = :8178 )' | grep -q 8178; do sleep 1; done
 systemctl --user enable --now growbot-whisper.socket
 systemctl --user is-active growbot-whisper.socket     # active
 ```
@@ -876,7 +878,8 @@ starts the new one.
 
 **Back to starting it by hand:** `systemctl --user disable --now growbot-whisper.socket` and
 `systemctl --user stop growbot-whisper-proxy.service growbot-whisper.service` (whisper's stop lifts the
-hold if it is the ear's), then start it on port 8178 as above, kept running after the shell ends:
+hold if it is the ear's), wait for port 8178 as in the install (`while ss -tan '( sport = :8178 )' | grep -q
+8178; do sleep 1; done`), then start it on port 8178 as above, kept running after the shell ends:
 `setsid -f bash -c 'exec <the launch line> >> ~/growbot-whisper.log 2>&1'`. Started by hand it does not
 set the hold, and after each restart of Windows or the distro it has to be started again. To remove the
 units too, delete the three files from `~/.config/systemd/user/` and run `systemctl --user daemon-reload`.
