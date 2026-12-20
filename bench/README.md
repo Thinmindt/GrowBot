@@ -874,9 +874,11 @@ systemctl --user is-active growbot-whisper.socket     # active
 
 They are copies, like the origin's unit: a change to one takes effect after it is copied again,
 `systemctl --user daemon-reload` runs, and the ear is stopped with `systemctl --user stop
-growbot-whisper-proxy.service` (the next call starts the new one). After a change to the socket, also
-`systemctl --user restart growbot-whisper.socket`, once the proxy is stopped: systemd refuses to start
-the socket while the proxy is up, and leaves it inactive.
+growbot-whisper-proxy.service` (the next call starts the new one). After a change to the socket, stop
+both at once, then start the socket: `systemctl --user stop growbot-whisper.socket
+growbot-whisper-proxy.service`, then `systemctl --user start growbot-whisper.socket`. systemd refuses to
+start the socket while the proxy is up and leaves it inactive, so a call between stopping the proxy alone
+and restarting the socket would leave nothing listening once the proxy idles out.
 
 The deploy asks `systemctl --user is-active growbot-whisper.socket` before anything else and, when it is
 not active, says so in one line and goes on; it never connects to the port, since a connection wakes
@@ -902,7 +904,8 @@ node --test bench/*.test.mjs
 ```
 
 The ear's hold step is tested on a hold file in a temporary folder, with a stand-in for NanoClaw's hold
-script; the units themselves were tested live (growbot-40).
+script, and once against a missing install, where the step must fail and name the cause; the units
+themselves were tested live (growbot-40).
 
 The watch filter's tests use only the made-up files in `bench/fixtures/watch/`, in the page's own
 shapes. The planted-string test adds sentences, zero-width and Unicode tag characters and emoji to
