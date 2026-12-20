@@ -830,8 +830,9 @@ after 10 minutes with no call:
   whisper opens its port once the model is loaded, and the unit counts as started only when the port
   answers, so the first call waits in the proxy instead of failing. That first call after a stop is a
   cold call: an 11 s clip through the origin took 2.6 s with the card free and 5.8 s with a GPU run
-  filling it (2026-12-20), against the page's 8 s. Each heard line starts the 10 minutes again. A kill of
-  any kind starts whisper again (`Restart=always`); the proxy's
+  filling it (2026-12-20). The page waits 8 s for a hearing call when the origin is its main hearing
+  lane and 12 s when it is the backup (`_lease` in [app/v3/next.html](../app/v3/next.html)). Each heard
+  line starts the 10 minutes again. A kill of any kind starts whisper again (`Restart=always`); the proxy's
   `Restart=on-failure` lets its idle exit stand.
 
 **The GPU hold.** While whisper is up, the seats' GPU runs give way to it. Whisper's unit sets
