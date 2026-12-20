@@ -261,7 +261,7 @@ test('a call whose activity record does not show a zero-retention provider of th
   }
   const { run, waits, seen } = await painterRig(t, { late: 4 });
   assert.match(await run('x/listed'), /^added x\/listed/);
-  assert.deepEqual(waits, [2000, 2000, 2000, 2000]);
+  assert.deepEqual(waits, [10000, 10000, 10000, 10000]);
   assert.equal(seen.filter((s) => s.path.startsWith('/api/v1/generation')).length, 6);
 });
 

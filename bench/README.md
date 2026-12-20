@@ -649,7 +649,7 @@ any, `response_format: "b64_json"` and the route's provider block. A pass needs,
 - `data[0].b64_json` that decodes to a PNG, JPEG or WebP picture within a tenth of the shape asked
   (width over height);
 - OpenRouter's activity record of the call (`GET /api/v1/generation?id=<X-Generation-Id>`, asked five
-  times at most, 2 s apart, while it is not there yet) naming a provider that OpenRouter's zero-retention list
+  times at most, 10 s apart, while it is not there yet) naming a provider that OpenRouter's zero-retention list
   (`GET /api/v1/endpoints/zdr`) has for that painter. This shows, per call, whether the Images API kept
   to the provider block.
 
