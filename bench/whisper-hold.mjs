@@ -47,7 +47,7 @@ if (path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
     copyFile: process.env.HOLD_COPY,
     hold: (arg) => {
       const r = spawnSync('pnpm', ['exec', 'tsx', 'scripts/playground-gpu-hold.ts', arg], { cwd: root, encoding: 'utf8' });
-      if (r.status !== 0) throw new Error(`NanoClaw's hold script failed (${arg}): ${r.stderr}`);
+      if (r.status !== 0) throw new Error(`NanoClaw's hold script failed (${arg}): ${r.error ?? r.stderr}`);
     },
     say: console.log,
   });
