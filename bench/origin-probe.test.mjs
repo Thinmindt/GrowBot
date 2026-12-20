@@ -171,9 +171,10 @@ async function painterRig(t, { images = byShape, served = () => 'Google', late =
 
 test('the command line probes a painter for the painter list with --painter, and a brain model for the brain list without', async (t) => {
   const brain = await rig(t, [200]);
-  const painter = await painterRig(t, { zdr: 'down' });
+  const painter = await painterRig(t);
   const lists = { brain: brain.list, painters: painter.list };
-  assert.equal(await main(['--painter', 'x/listed'], { base: painter.base, key: 'test-key' }, lists), "not added: OpenRouter's zero-retention list could not be read");
+  assert.match(await main(['--painter', 'x/listed'], { base: painter.base, key: 'test-key' }, lists), /^added x\/listed: /);
+  assert.ok(JSON.parse(painter.read())['x/listed'].probed);
   assert.match(await main(['x/new'], { base: brain.base, key: 'test-key' }, lists), /^added x\/new/);
   assert.ok(Object.hasOwn(JSON.parse(brain.read()), 'x/new'));
 });
