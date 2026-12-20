@@ -819,7 +819,8 @@ after 10 minutes with no call:
 
 - [growbot-whisper.socket](growbot-whisper.socket) listens on `127.0.0.1:8178`, the origin's
   `WHISPER_URL`, from the time the distro starts (the user's linger starts the user's units then). The
-  address is named: a bare port would listen on every address, and WSL forwards ports to Windows.
+  address is named: a bare port would listen on every address. WSL still forwards `127.0.0.1` to
+  Windows' own loopback, so programs on the Windows side reach the ear too.
 - The first connection starts [growbot-whisper-proxy.service](growbot-whisper-proxy.service),
   `systemd-socket-proxyd`, which starts [growbot-whisper.service](growbot-whisper.service) and passes
   each call to it on `127.0.0.1:8179`. The proxy exits after 10 minutes with no connection open; whisper,
@@ -838,7 +839,8 @@ NanoClaw's operator hold ([whisper-hold.mjs](whisper-hold.mjs) `take`, which run
 `pnpm exec tsx scripts/playground-gpu-hold.ts on` in `~/nanoclaw`): a new `--gpu` run is refused, and a
 run already going stops at the end of its grace (300 s unless NanoClaw sets another). So any wake,
 however short, ends a running GPU job, since lifting the hold does not cancel a stop time already set;
-and anything that can make the origin hear, any device on the tailnet, can take the card from the seats.
+and anything that can make the origin hear (any device on the tailnet) or reach port 8178 (any program
+on the Windows side) can take the card from the seats.
 
 - **Ownership.** The hold is one file, `~/nanoclaw/data/playground-gpu-hold`, which the operator also
   sets by hand, and NanoClaw's `on` overwrites it. So the ear sets it only if no hold is on, keeps a copy
@@ -846,7 +848,8 @@ and anything that can make the origin hear, any device on the tailnet, can take 
   `ExecStopPost`, which runs after a crash too) only while the file still matches the copy. A hold set
   by hand before the ear woke, or set again while it was up, stays on.
 - **At boot** the socket runs `release` once before it listens: the hold outlasts a restart, and a
-  distro stop can skip whisper's `ExecStopPost`.
+  distro stop can skip whisper's `ExecStopPost`. systemd starts the socket only while the proxy is
+  down, so this never lifts the hold of an ear that is up.
 - A failure to set the hold is logged and whisper starts anyway.
 - The hold is NanoClaw's interface, not this repository's. The live test that showed it working
   (growbot-40) is its pin: run it again when NanoClaw changes the hold.
@@ -855,12 +858,13 @@ Each start, stop, restart and hold line is in the journal:
 `journalctl --user -u growbot-whisper.socket -u growbot-whisper-proxy -u growbot-whisper`. whisper's own
 lines reach it late, in blocks; each hearing call is in the origin's journal as it happens.
 
-To install, as the bench's user, after stopping a whisper started by hand. For up to a minute after it
-stops, the connections it closed still hold port 8178, and nothing can listen there until they are
-gone; the `while` line waits for that.
+To install, as the bench's user. The `pkill` line stops a whisper started by hand. For up to a minute
+after it stops, the connections it closed still hold port 8178, and nothing can listen there until they
+are gone; the `while` line waits for that.
 
 ```bash
 cd ~/growbot-bench
+pkill -f 'whisper-server .*--port 8178' || true
 cp bench/growbot-whisper.socket bench/growbot-whisper-proxy.service bench/growbot-whisper.service ~/.config/systemd/user/
 systemctl --user daemon-reload
 while ss -tan '( sport = :8178 )' | grep -q 8178; do sleep 1; done
@@ -868,13 +872,20 @@ systemctl --user enable --now growbot-whisper.socket
 systemctl --user is-active growbot-whisper.socket     # active
 ```
 
-They are copies, like the origin's unit: a change to one takes effect after it is copied again and
-`systemctl --user daemon-reload` runs. The deploy asks `systemctl --user is-active
-growbot-whisper.socket` before anything else and, when it is not active, says so in one line and goes
-on; it never connects to the port, since a connection wakes whisper. To change the model, edit
-`ExecStart` in the installed growbot-whisper.service (either way back above, on port 8179), run
-`systemctl --user daemon-reload` and `systemctl --user stop growbot-whisper-proxy.service`: the next call
-starts the new one.
+They are copies, like the origin's unit: a change to one takes effect after it is copied again,
+`systemctl --user daemon-reload` runs, and the ear is stopped with `systemctl --user stop
+growbot-whisper-proxy.service` (the next call starts the new one). After a change to the socket, also
+`systemctl --user restart growbot-whisper.socket`, once the proxy is stopped: systemd refuses to start
+the socket while the proxy is up, and leaves it inactive.
+
+The deploy asks `systemctl --user is-active growbot-whisper.socket` before anything else and, when it is
+not active, says so in one line and goes on; it never connects to the port, since a connection wakes
+whisper.
+
+To change the model, put the new launch line (either way back above, on port 8179) in a drop-in, which
+a new copy of the unit leaves in place: `~/.config/systemd/user/growbot-whisper.service.d/model.conf`
+holding `[Service]`, an empty `ExecStart=`, then `ExecStart=<the new line>`. Then `systemctl --user
+daemon-reload` and stop the proxy as above.
 
 **Back to starting it by hand:** `systemctl --user disable --now growbot-whisper.socket` and
 `systemctl --user stop growbot-whisper-proxy.service growbot-whisper.service` (whisper's stop lifts the
