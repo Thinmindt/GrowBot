@@ -312,6 +312,16 @@ test('a provider that is not an object is 500 brain_setup, and nothing is sent',
   assert.equal(seen.length, 0);
 });
 
+test('a body with no messages list is 500 brain_setup, and nothing is sent', async (t) => {
+  const { port, seen } = await rig(t, ok);
+  const { messages: _, ...noMessages } = pageBody();
+  for (const body of [noMessages, pageBody({ messages: 'hi' }), null]) {
+    const res = await post(port, body);
+    assert.deepEqual([res.status, res.text], [500, '{"error":"brain_setup"}'], JSON.stringify(body));
+  }
+  assert.equal(seen.length, 0);
+});
+
 test('OpenRouter out of reach is 500 brain_down, for the ear too', async (t) => {
   const front = http.createServer(async (req, res) => {
     let raw = '';
