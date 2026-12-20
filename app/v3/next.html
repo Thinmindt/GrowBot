@@ -16650,16 +16650,16 @@ function wRow(id,ic,tint,title,sub){ var open=(W.open===id);
     '<span class="gbkTt"><b>'+title+'</b><small>'+sub+'</small></span>'+
     '<span class="gbkWar'+(open?" open":"")+'">&#8964;</span></button>'; }
 /*DREAM-PAINTER{*/
-/* The fork's own line (growbot-47), not Brit's: the dream painter as the fork's creature origin (bench/origin-server.mjs)
-   names it in /api/config's `painter`, its slug and whether it was picked on the computer or is the fallback, or why
-   there are no pictures. An origin that sends no `painter` (growbot.dev, an older origin) gets no row.
-   bench/origin-server.test.mjs pins this block, so a later copy of Brit's page that drops it fails the bench tests. */
-function painterLine(p){ if(!p) return "";
+/* The fork's own line (growbot-47), not the upstream author's: the dream painter as the fork's creature origin
+   (bench/origin-server.mjs) names it in /api/config's `painter`, its slug and whether it was picked on the computer or is
+   the fallback, or why there are no pictures. An origin that sends no `painter` (growbot.dev, an older origin) gets no row.
+   bench/origin-server.test.mjs pins this block, so a later copy of the upstream page that drops it fails the bench tests. */
+function painterLine(p){
   if(p.source==="picked") return p.slug+", picked on the computer";
   if(p.source==="default") return p.slug+": the fallback, because nothing is picked";
   return "no dream pictures: "+{env_off:"DREAM_ART_PAINTER is off",pick_off:"the pick is off",not_probed:"the pick, "+p.slug+", has no passing probe",not_listed:p.slug+" is not on the painter list"}[p.cause]; }
-function painterRow(p){ var t=painterLine(p); if(!t) return "";
-  return '<div class="gbkWrow" style="cursor:default"><span class="gbkIco">'+px("dream",3)+'</span><span class="gbkTt"><b>dream painter</b><small>'+esc(t)+'</small></span></div>'; }
+function painterRow(p){ if(!p) return "";
+  return '<div class="gbkWrow" style="cursor:default"><span class="gbkIco">'+px("dream",3)+'</span><span class="gbkTt"><b>dream painter</b><small>'+esc(painterLine(p))+'</small></span></div>'; }
 /*}DREAM-PAINTER*/
 /* 1117 RESET HIS BRAIN, in the soul row (the host's brainReset / brainUndo do the work, see BRAIN-RESET). Tap one only arms
    it (W.rs) and says what happens; tap two, on the red button, does it. "undo reset" shows while the copy is kept. */

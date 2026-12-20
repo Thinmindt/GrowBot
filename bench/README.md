@@ -549,7 +549,7 @@ call). It must be a painter on the list, probed or not: one that is not means no
 pictures off, whatever the pick. The painter is read on every call, by the route and by the config's
 `da`, so `off` and `da: 0` always agree; a page that already had pictures loads its dream stage once
 more, and from the next load is told the dream the old way. With `off` the server still starts, and its
-first lines name the painter, or `off`. A pick takes effect at the next call; a running server's
+first lines name the painter, or `off` and its cause, as in `off (not_listed: x/model)`. A pick takes effect at the next call; a running server's
 environment does not change, so changing `DREAM_ART_PAINTER` means a restart.
 
 **What goes up.** `POST https://openrouter.ai/api/v1/images` with the key, the content type and
@@ -585,7 +585,7 @@ picture.
 | a picture | 200 `{dataUrl: "data:image/png;base64,...", model, usage: {cost}}`, or JPEG or WebP as OpenRouter sent it |
 | a person's own OpenRouter key (`x-openrouter-key`, with `imageModel`) | 501 `no_own_key`; the key is not read |
 | JSON not in the page's shape | 400 `bad_request` |
-| pictures off: `DREAM_ART_PAINTER=off`, or the pick is `off`, is not on the painter list with a passed probe, or its entry changed since its probe | 503 `art_off` |
+| pictures off: `DREAM_ART_PAINTER=off`, or the pick is `off`, is not on the painter list with a passed probe, or its entry changed since its probe, or with no pick, `DREAM_ART_PAINTER` is not on the painter list | 503 `art_off` |
 | the guard | 429 `art_busy`, 429 `art_soon`, 503 `art_hold` |
 | OpenRouter fails, refuses, answers with a link, or takes over 25 s (the page gives up at 30) | 502 `art_down` |
 | a body that is not JSON (the page always sends JSON) | the server's generic 500 `{ok: false, error: "failed"}` |
@@ -711,7 +711,7 @@ brain dial", from the config's `painter`, as it stood when the page loaded:
 | `{source: "none", cause: "not_listed", slug}` | `no dream pictures: <slug> is not on the painter list` |
 
 An origin that sends no `painter`, such as growbot.dev, shows no row. The row is the fork's own change to
-Brit's page; a test in `origin-server.test.mjs` fails if a later copy of the page drops it.
+the upstream author's page; a test in `origin-server.test.mjs` fails if a later copy of the page drops it.
 
 **What a pick costs the phone.** A painter that passes the probe can still fail dreams: the probe's
 prompt is neutral, painters filter content differently, and a slow one's speed varies. Three dreams in a

@@ -78,8 +78,11 @@ test('run from the command line, it refuses a localhost origin or no OPENROUTER_
   assert.deepEqual(await config(port), [0, { source: 'none', cause: 'pick_off' }]);
   fs.rmSync(pick); // so the next off comes from DREAM_ART_PAINTER alone
   const [offPort, offPainter] = await start({ DREAM_ART_PAINTER: 'off' });
-  assert.equal(offPainter, 'off');
+  assert.equal(offPainter, 'off (env_off)');
   assert.deepEqual(await config(offPort), [0, { source: 'none', cause: 'env_off' }]);
+  // A DREAM_ART_PAINTER not on the list: off, and the first lines say why.
+  const [, offListPainter] = await start({ DREAM_ART_PAINTER: 'x/not-on-list' });
+  assert.equal(offListPainter, 'off (not_listed: x/not-on-list)');
 });
 
 test('the guard: the right Host, and the origin\'s own Origin on every write and on any read that names one', () => {
@@ -102,12 +105,15 @@ test('the config answer has exactly the nine keys, with a nonzero updatedAt and 
   assert.deepEqual(configAnswer(1765500000000, choice), { ok: true, fast: CONFIG_SLUG, active: CONFIG_SLUG, dream: CONFIG_SLUG, fallback: CONFIG_SLUG, fe: 0, da: 1, painter: { source: 'picked', slug: 'x/p' }, updatedAt: 1765500000000 });
 });
 
-// The settings screen's dream painter line: the fork's own change to Brit's page, cut out of the page and run here, so a
-// later copy of the page that drops it fails the bench tests.
+// The settings screen's dream painter line: the fork's own change to the upstream author's page, cut out of the page with
+// the page's own icons and escaping and run here, so a later copy of the page that drops it, or renames what it uses,
+// fails the bench tests.
 test('the settings screen has a dream painter line under the brain dial for every source and cause, and none when the origin sends no painter', () => {
   const page = fs.readFileSync(fileURLToPath(new URL('../app/v3/next.html', import.meta.url)), 'utf8');
   const [, block] = page.match(/\/\*DREAM-PAINTER\{\*\/([\s\S]*?)\/\*\}DREAM-PAINTER\*\//);
-  const { painterLine, painterRow } = new Function(`${block}; return { painterLine, painterRow };`)();
+  const [icons] = page.match(/var IC=\{[\s\S]*?<\/svg>';\}/); // IC and px
+  const [esc] = page.match(/function esc\(x\)\{[^\n]*\}/);
+  const { painterLine, painterRow } = new Function(`${icons}\n${esc}\n${block}; return { painterLine, painterRow };`)();
   assert.ok(page.includes(`id="gbkCsDef">use default</button></div></div></div>';\n  }\n  h+=painterRow(window.orCfg&&window.orCfg.painter);`)); // right under the brain dial
   assert.equal(painterLine({ source: 'picked', slug: 'x/p' }), 'x/p, picked on the computer');
   assert.equal(painterLine({ source: 'default', slug: 'x/d' }), 'x/d: the fallback, because nothing is picked');
@@ -121,6 +127,9 @@ test('the settings screen has a dream painter line under the brain dial for ever
   // Every cause painterFor gives has its own words on the page.
   const dreamArt = fs.readFileSync(fileURLToPath(new URL('./origin-dream-art.mjs', import.meta.url)), 'utf8');
   assert.deepEqual([...dreamArt.matchAll(/cause: '(\w+)'/g)].map((m) => m[1]).sort(), Object.keys(causes).sort());
+  const row = painterRow({ source: 'default', slug: 'x/<d>' });
+  assert.ok(row.includes('<svg'));
+  assert.ok(row.includes('<b>dream painter</b><small>x/&lt;d>: the fallback, because nothing is picked</small>'));
   assert.equal(painterRow(undefined), ''); // an origin that sends no painter: no row
 });
 

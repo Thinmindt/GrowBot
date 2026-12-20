@@ -322,6 +322,7 @@ if (path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   server.listen(Number(env.ORIGIN_PORT), '127.0.0.1', () => {
     const { address, port } = server.address();
     console.log(`creature origin on ${address}:${port} for ${new URL(env.ORIGIN_URL).origin}`);
-    console.log(`dream pictures: ${choosePainter().painter?.model ?? 'off'}`);
+    const { painter, cause, slug } = choosePainter();
+    console.log(`dream pictures: ${painter ? painter.model : `off (${[cause, slug].filter(Boolean).join(': ')})`}`);
   });
 }
