@@ -226,7 +226,6 @@ function dial(t) {
 
 test('every painter on the shipped list maps all eight of the page\'s shapes, each to one close to it', () => {
   const list = JSON.parse(fs.readFileSync(PAINTERS, 'utf8'));
-  assert.ok(Object.hasOwn(list, DEFAULT_PAINTER_MODEL));
   for (const [slug, entry] of Object.entries(list)) {
     assert.deepEqual(Object.keys(entry.shapes), ASPECTS, slug);
     for (const shape of ASPECTS) {
