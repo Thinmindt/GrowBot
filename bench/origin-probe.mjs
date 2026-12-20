@@ -93,13 +93,13 @@ export function pictureSize(b) {
   return null;
 }
 
-// The provider OpenRouter's activity record names for a call. The record can lag the call, so a 404
-// is asked again, five times at most, 2 s apart.
+// The provider OpenRouter's activity record names for a call. The record can lag the call, so it is
+// asked for five times at most, 2 s apart.
 async function servedBy(base, key, id, wait) {
   for (let tries = 1; ; tries++) {
     const res = await fetch(`${base}/generation?id=${encodeURIComponent(id)}`, { headers: { authorization: 'Bearer ' + key } });
     if (res.ok) return (await res.json()).data.provider_name;
-    if (res.status !== 404 || tries === 5) return `no record (OpenRouter answered ${res.status})`;
+    if (tries === 5) return `no record (OpenRouter answered ${res.status})`;
     await wait(2000);
   }
 }
@@ -145,7 +145,7 @@ export async function probePainter(slug, { base, key, list, limit = PROBE_MS, wa
 
   // Read again: another probe may have written the list while this one waited on OpenRouter.
   const now = JSON.parse(fs.readFileSync(list, 'utf8'));
-  now[slug] = { ...(now[slug] ?? entry), probed: { date: new Date().toISOString().slice(0, 10), quality: entry.quality, calls } };
+  now[slug] = { ...entry, probed: { date: new Date().toISOString().slice(0, 10), quality: entry.quality, calls } };
   fs.writeFileSync(list, JSON.stringify(now, null, 2) + '\n');
   return `added ${slug}: ${calls.map((c) => `${c.shape} ${c.width}x${c.height} in ${(c.ms / 1000).toFixed(1)} s from ${c.provider}`).join(', ')}`;
 }

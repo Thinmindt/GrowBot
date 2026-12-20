@@ -260,11 +260,13 @@ test('the size is read from the header of a PNG, a JPEG and each kind of WebP; a
   for (const [bytes, size] of [
     [png(1584, 672), { type: 'png', width: 1584, height: 672 }],
     [jpeg, { type: 'jpeg', width: 768, height: 336 }], // the frame header comes after an APP0 segment
+    [Buffer.concat([jpeg.subarray(0, 2), Buffer.from('ffc4000400ff', 'hex'), jpeg.subarray(2)]), { type: 'jpeg', width: 768, height: 336 }], // a Huffman table (C4) is not the frame
     [riff('VP8 ', Buffer.concat([Buffer.from('0000009d012a', 'hex'), le(1584, 2), le(672, 2)])), { type: 'webp', width: 1584, height: 672 }],
     [riff('VP8L', Buffer.concat([Buffer.from([0x2f]), le((1584 - 1) | ((672 - 1) << 14), 4)])), { type: 'webp', width: 1584, height: 672 }],
     [riff('VP8X', Buffer.concat([Buffer.alloc(4), le(1584 - 1, 3), le(672 - 1, 3)])), { type: 'webp', width: 1584, height: 672 }],
   ]) {
     assert.deepEqual(pictureSize(bytes), size, size.type);
   }
-  for (const other of [Buffer.from('GIF89a' + 'x'.repeat(30)), riff('ALPH', Buffer.alloc(10))]) assert.equal(pictureSize(other), null);
+  const wave = Buffer.from(riff('VP8X', Buffer.alloc(10)).toString('latin1').replace('WEBP', 'WAVE'), 'latin1');
+  for (const other of [Buffer.from('GIF89a' + 'x'.repeat(30)), riff('ALPH', Buffer.alloc(10)), wave]) assert.equal(pictureSize(other), null);
 });
