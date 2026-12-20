@@ -138,7 +138,7 @@ const ASK = { part: 'image', panorama: true, aspectRatio: '21:9', script: { pane
 const always = () => painterFromEnv({});
 
 async function origin(t, base, more = {}) {
-  const server = createOriginServer({ originUrl: ORIGIN, appDir: '.', thirdPartyDir: '.', store: {}, brainMap: {}, brainBase: base, brainKey: 'test-key', painter: always, ...more });
+  const server = createOriginServer({ originUrl: ORIGIN, appDir: '.', thirdPartyDir: '.', store: {}, brainMap: {}, brainBase: base, brainKey: 'test-key', choosePainter: always, ...more });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   t.after(() => {
     server.closeAllConnections();
@@ -187,7 +187,7 @@ test('the route and the config get the painter from one function, asked on every
   const or = await fakeOpenRouter(t, paints());
   let pick = { model: 'a/painter-one', shapes: AS_ASKED };
   let now = 0;
-  const port = await origin(t, or.base, { painter: () => pick, artGuard: createArtGuard(() => now) });
+  const port = await origin(t, or.base, { choosePainter: () => pick, artGuard: createArtGuard(() => now) });
   assert.equal((await call(port, { method: 'GET', path: '/api/config' })).json.da, 1);
   await call(port);
   pick = { model: 'b/painter-two', shapes: AS_ASKED };
@@ -271,7 +271,7 @@ test('the route reads the pick on every call with no restart; the guards hold ac
   const painters = JSON.parse(fs.readFileSync(list, 'utf8'));
   let now = 0;
   const guard = createArtGuard(() => now);
-  const port = await origin(t, or.base, { painter: () => painterFor({}, painters, pick), artGuard: guard });
+  const port = await origin(t, or.base, { choosePainter: () => painterFor({}, painters, pick), artGuard: guard });
   await call(port); // no pick yet: the environment's default
   use('x/wide', { list, pick });
   now += GAP_MS - 1;

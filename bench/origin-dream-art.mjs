@@ -170,11 +170,11 @@ function answer(res, status, body) {
 // that is not JSON throws here and gets the server's generic 500. OpenRouter's wording never reaches
 // the page, since it can echo the prompt. `note` collects the log line's additions: the model, the
 // shape, the number of sentences, the guard's refusal, OpenRouter's status and the cost, never a word.
-export async function dreamArt(res, raw, headers, { painter, guard, base, key, note }) {
+export async function dreamArt(res, raw, headers, { choosePainter, guard, base, key, note }) {
   if (headers['x-openrouter-key'] !== undefined) return answer(res, 501, { error: 'no_own_key' });
   const ask = JSON.parse(raw);
   if (!validAsk(ask)) return answer(res, 400, { error: 'bad_request' });
-  const chosen = painter();
+  const chosen = choosePainter();
   if (!chosen) return answer(res, 503, { error: 'art_off' });
   Object.assign(note, { art: chosen.model, aspect: ask.aspectRatio, panels: ask.script.panels.length });
   const refused = guard.take();

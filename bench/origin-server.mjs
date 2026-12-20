@@ -188,7 +188,7 @@ async function api(req, res, url, opts, note) {
   const sid = url.searchParams.get('sid');
   const m = req.method;
 
-  if (p === '/api/config') return sendJson(res, 200, configAnswer(opts.startedAt, opts.painter()));
+  if (p === '/api/config') return sendJson(res, 200, configAnswer(opts.startedAt, opts.choosePainter()));
   if (p === '/api/models') return sendJson(res, 200, modelCatalog(opts.brainMap));
   // A device token of the server's own; nothing checks it later.
   if (p === '/api/device' && m === 'POST') {
@@ -234,14 +234,14 @@ async function api(req, res, url, opts, note) {
   }
   if (p === '/api/dream-art') {
     const raw = (await readBody(req, CAPS.art)).toString('utf8');
-    return dreamArt(res, raw, req.headers, { painter: opts.painter, guard: opts.artGuard, base: opts.brainBase, key: opts.brainKey, note });
+    return dreamArt(res, raw, req.headers, { choosePainter: opts.choosePainter, guard: opts.artGuard, base: opts.brainBase, key: opts.brainKey, note });
   }
   // The backup ears, fish voice, gallery, redeem, transfer, feedback and the rest: not here.
   return sendJson(res, 501, { error: 'not_here' });
 }
 
-// `painter` is asked on every call; with none passed there are no dream pictures.
-export function createOriginServer({ originUrl, appDir, thirdPartyDir, store, brainMap, brainBase, brainKey, whisperUrl, painter = () => null, artGuard = createArtGuard() }) {
+// `choosePainter` is asked on every call; with none passed there are no dream pictures.
+export function createOriginServer({ originUrl, appDir, thirdPartyDir, store, brainMap, brainBase, brainKey, whisperUrl, choosePainter = () => null, artGuard = createArtGuard() }) {
   const u = new URL(originUrl);
   const opts = {
     host: u.host,
@@ -253,7 +253,7 @@ export function createOriginServer({ originUrl, appDir, thirdPartyDir, store, br
     brainBase,
     brainKey,
     whisperUrl,
-    painter,
+    choosePainter,
     artGuard,
     startedAt: Date.now(),
   };
@@ -305,7 +305,7 @@ if (path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
     process.exit(1);
   }
   const painters = JSON.parse(fs.readFileSync(PAINTERS, 'utf8'));
-  const painter = () => painterFor(env, painters, env.ORIGIN_PAINTER_PICK || PICK);
+  const choosePainter = () => painterFor(env, painters, env.ORIGIN_PAINTER_PICK || PICK);
   const server = createOriginServer({
     originUrl: env.ORIGIN_URL,
     appDir: env.ORIGIN_APP_DIR || path.join(__dirname, '..', 'app'),
@@ -315,11 +315,11 @@ if (path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
     brainBase: OPENROUTER_BASE,
     brainKey,
     whisperUrl: env.WHISPER_URL,
-    painter,
+    choosePainter,
   });
   server.listen(Number(env.ORIGIN_PORT), '127.0.0.1', () => {
     const { address, port } = server.address();
     console.log(`creature origin on ${address}:${port} for ${new URL(env.ORIGIN_URL).origin}`);
-    console.log(`dream pictures: ${painter()?.model ?? 'off'}`);
+    console.log(`dream pictures: ${choosePainter()?.model ?? 'off'}`);
   });
 }
