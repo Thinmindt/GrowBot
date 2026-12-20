@@ -71,7 +71,6 @@ test('run from the command line, it refuses a localhost origin or no OPENROUTER_
   // A pick of off reaches the running origin with no restart.
   fs.writeFileSync(pick, 'off\n');
   assert.equal(JSON.parse((await request(port, { path: '/api/config' })).text).da, 0);
-  fs.rmSync(pick);
   const [offPort, offPainter] = await start({ DREAM_ART_PAINTER: 'off' });
   assert.deepEqual([offPainter, JSON.parse((await request(offPort, { path: '/api/config' })).text).da], ['off', 0]);
 });

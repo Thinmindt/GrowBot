@@ -67,8 +67,8 @@ export async function probe(slug, { base, key, list }) {
 
 // The painter probe asks at the page's two extreme shapes, with a neutral prompt of our own, and
 // gives each call 20 s, which leaves headroom under the route's 25 s cap.
-export const PROBE_SHAPES = ['21:9', '9:16'];
-export const PROBE_MS = 20 * 1000;
+const PROBE_SHAPES = ['21:9', '9:16'];
+const PROBE_MS = 20 * 1000;
 const PROBE_PROMPT = 'A small potted plant on a wooden table by a window, in soft daylight. No words or letters.';
 
 // The kind, width and height in a PNG, JPEG or WebP file's header; null for anything else.

@@ -45,7 +45,7 @@ export const PICK = fileURLToPath(new URL('./origin-painter-pick', import.meta.u
 export const AS_ASKED = Object.fromEntries(ASPECTS.map((a) => [a, a]));
 
 // How far a picture's width over height may sit from the shape asked for, as a fraction of it.
-export const SHAPE_SLACK = 0.1;
+const SHAPE_SLACK = 0.1;
 export function nearShape(width, height, shape) {
   const [w, h] = shape.split(':').map(Number);
   return Math.abs((width / height) / (w / h) - 1) <= SHAPE_SLACK;
