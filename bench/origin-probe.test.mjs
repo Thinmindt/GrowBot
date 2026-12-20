@@ -202,7 +202,8 @@ test('a painter typed in that is not on the list is tried at the page\'s shapes 
   assert.deepEqual(entry.probed.calls.map((c) => 'cost' in c), [false, false]);
 });
 
-test('a refusal, a link, an answer that is not a picture or not the shape asked, or no answer in time adds nothing and says why, and stops the probe there', async (t) => {
+// The timeout makes a probe that never gives up fail here rather than hang the run.
+test('a refusal, a link, an answer that is not a picture or not the shape asked, or no answer in time adds nothing and says why, and stops the probe there', { timeout: 10000 }, async (t) => {
   const wide = (b) => (b.aspect_ratio === '9:16' ? picture(png(1000, 600)) : WIDE);
   const jpeg = Buffer.from('ffd8ffe000104a46494600010100000100010000ffc0001108', 'hex');
   for (const [images, calls, said] of [
