@@ -59,13 +59,13 @@ export function painterFromEnv(env) {
   return named === 'off' ? null : { model: named, shapes: AS_ASKED };
 }
 
-// A painter on the list with a passed probe, run at the quality and shapes the entry has now: an entry
-// edited since its probe needs a new one. Anything else is none.
+// A painter on the list with a passed probe, run at the quality, shapes and trial mark the entry has
+// now: an entry edited since its probe needs a new one. Anything else is none.
 export function probedPainter(list, slug) {
   const entry = list[slug];
   const probe = entry?.probed;
-  const same = probe && probe.quality === entry.quality && JSON.stringify(probe.shapes) === JSON.stringify(entry.shapes);
-  return same ? { model: slug, shapes: entry.shapes, quality: entry.quality } : null;
+  const same = probe && probe.quality === entry.quality && probe.trial === entry.trial && JSON.stringify(probe.shapes) === JSON.stringify(entry.shapes);
+  return same ? { model: slug, shapes: entry.shapes, quality: entry.quality, ...(entry.trial && { trial: true }) } : null;
 }
 
 // The painter for this call, read on every call so a pick needs no restart and the route and the
@@ -135,10 +135,12 @@ export function promptFor({ panels, scene }) {
 }
 
 // The Images API request: the painter's own shape and quality, the bytes inline, never a stored copy
-// behind a link, and the same no-training, zero-retention routing as the brain. A painter with no
-// quality sends none (JSON drops the undefined).
+// behind a link, and the same no-training, zero-retention routing as the brain. A trial painter (an
+// entry marked `"trial": true`, for a model with no zero-retention provider) keeps no-training only.
+// A painter with no quality sends none (JSON drops the undefined).
 export function imagesBody(painter, prompt, aspect) {
-  return { model: painter.model, prompt, aspect_ratio: painter.shapes[aspect], quality: painter.quality, n: 1, response_format: 'b64_json', provider: PRIVACY };
+  const provider = painter.trial ? { data_collection: PRIVACY.data_collection } : PRIVACY;
+  return { model: painter.model, prompt, aspect_ratio: painter.shapes[aspect], quality: painter.quality, n: 1, response_format: 'b64_json', provider };
 }
 
 // Where the picture is read in the Images API's answer, and its cost when there is one. It throws on
