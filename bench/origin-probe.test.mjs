@@ -123,8 +123,9 @@ const ZDR = [
 // answers each picture call; `served` names the provider each record shows; the first `late` record
 // reads are 404, as a record not written yet; with `hang`, picture calls are never answered, and
 // with `recordHang` record reads; `zdr` is 'down' for a 500 from the zero-retention list, 'hang' for
-// none. `limit` is the probe's time limit.
-async function painterRig(t, { images = byShape, served = () => 'Google', late = 0, hang = false, recordHang = false, zdr, limit } = {}) {
+// none, and `zdrDelay` holds its answer that long, as a loaded machine might. `limit` is the probe's
+// time limit.
+async function painterRig(t, { images = byShape, served = () => 'Google', late = 0, hang = false, recordHang = false, zdr, zdrDelay = 0, limit } = {}) {
   const seen = [];
   let reads = 0;
   const or = http.createServer(async (req, res) => {
@@ -137,6 +138,7 @@ async function painterRig(t, { images = byShape, served = () => 'Google', late =
     };
     if (req.url === '/api/v1/endpoints/zdr') {
       if (zdr === 'hang') return;
+      await new Promise((r) => setTimeout(r, zdrDelay));
       return zdr === 'down' ? json(500, { error: { message: 'down' } }) : json(200, { data: ZDR });
     }
     if (req.url.startsWith('/api/v1/generation?')) {
@@ -237,7 +239,8 @@ test('a call whose activity record does not show a zero-retention provider of th
     ['x/listed', { served: (id) => (id === 'gen-2' ? 'Somebody Else' : 'Google') }, /^refused: .* at 9:16 \(gen-2\) shows Somebody Else/],
     ['x/other', {}, /^refused: .* shows Google, not a zero-retention provider of x\/other$/], // on the list, with another provider
     ['x/listed', { late: 5 }, /^refused: .* shows no record \(OpenRouter answered 404\), not/],
-    ['x/listed', { recordHang: true, limit: 200 }, /^refused: .* shows no record \(no answer\), not/],
+    // The limit leaves the list read and the picture room under load; only the record reads run it out.
+    ['x/listed', { recordHang: true, zdrDelay: 250, limit: 1000 }, /^refused: .* shows no record \(no answer\), not/],
   ]) {
     const { run, read, text } = await painterRig(t, more);
     assert.match(await run(slug), said);
