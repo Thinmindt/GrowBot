@@ -332,7 +332,7 @@ refused); and a GET that names an Origin must name that one.
 
 | Path | Answer |
 |---|---|
-| `GET /api/config` | `{ok, fast, active, dream, fallback, fe: 0, da, painter, updatedAt}`, every lane `google/gemini-3.8-flash`, `da` 1 while there is a dream painter and 0 when it is off, `painter` the dream painter for the phone's settings screen ([The painter dial](#the-painter-dial)), `updatedAt` the server's start. Never `raw`, `bld`, `wall`, `fishwa` or `fellBack`. |
+| `GET /api/config` | `{ok, fast, active, dream, fallback, fe: 0, da, painter, updatedAt}`, every lane `google/gemini-3.8-flash`, `da` 1 while there is a dream painter and 0 when it is off, `painter` the dream painter and the painters a pick may name, for the phone's settings screen ([The painter dial](#the-painter-dial)), `updatedAt` the server's start. Never `raw`, `bld`, `wall`, `fishwa` or `fellBack`. |
 | `POST /api/device` | a new random token and device id; nothing checks them later |
 | `GET /api/device` | `{ok: true, hasPass: true}`, and no money fields |
 | `/api/hit`, `/api/ev` | 204, nothing kept |
@@ -341,6 +341,7 @@ refused); and a GET that names an Origin must name that one.
 | `/api/llm?target=openrouter`, `/api/llm-stream?target=openrouter` | the brain, below |
 | `/api/models` | the brain dial's list of models, below |
 | `POST /api/dream-art` | dream pictures, below |
+| `POST /api/painter` | the dream painter pick from the phone's settings screen ([The painter dial](#the-painter-dial)) |
 | anything else | 501 `{"error":"not_here"}`: the backup ears, fish voice, gallery, redeem, transfer, feedback |
 
 Those are the test's `NOT_HERE` list ([origin-server.test.mjs](origin-server.test.mjs)). The test
@@ -350,7 +351,7 @@ page no longer calls or the origin now answers. Run it after changing `app/` too
 does not serve fails it until the origin serves it or the list names it.
 
 Bodies are capped as they arrive: the journal at 81,920 bytes (the page's own figure), episodes 1 MiB,
-the brain 8 MiB, hearing 10 MiB, dream pictures 16 KiB; past the cap the answer is 413.
+the brain 8 MiB, hearing 10 MiB, dream pictures 16 KiB, a painter pick 1 KiB; past the cap the answer is 413.
 
 **The store** ([origin-store.mjs](origin-store.mjs)) keeps everything under `ORIGIN_STORE_DIR` (mode
 700), which must be outside the repository and where no agent seat can mount it: the rows are
@@ -621,8 +622,11 @@ a zero-retention provider, start the origin with `DREAM_ART_PAINTER=off` (for th
 
 ### The painter dial
 
-The painter is picked on this computer, never from the phone: the page sends no painter (the house
-picks its own), and a route the phone could reach to pick one would be a way in. Three pieces:
+The painter is picked on this computer with `use`, or on the phone's settings screen. Either way the
+pick is one for the whole box: every device and the computer get the same painter, from the next
+picture call. The phone's pick goes to `POST /api/painter`, and the Origin check (the guard above) is
+the only thing in front of it: any device on the tailnet that opens the page can change the pick. The
+page sends no painter with a picture call (the house picks its own). Three pieces:
 
 - **The painter list**, [origin-painters.json](origin-painters.json), apart from the brain's. Each
   entry maps the page's eight shapes to the `aspect_ratio` that painter is asked for, and may carry a
@@ -632,9 +636,12 @@ picks its own), and a route the phone could reach to pick one would be a way in.
   two trial painters below.
 - **The probe**, `origin-probe.mjs --painter <slug>`: two pictures, at 21:9 and 9:16, asked as the route
   asks them. It records its result on the painter's entry only if the painter passes.
-- **`use`**, `origin-use.mjs <painter>`, run in the live checkout: writes the pick to
-  `bench/origin-painter-pick`, beside the list. The origin reads it on every call, so no restart.
-  The file is git-ignored, so the deploy still finds the live tree clean.
+- **The pick**, `bench/origin-painter-pick`, beside the list, written by `use` (`origin-use.mjs <painter>`,
+  run in the live checkout) or by the origin for the phone. Both check a pick and write it with one
+  function (`pickPainter`). The origin reads the file on every call, so no restart. It is written to a
+  temp file beside it and renamed over it, so a call that reads it mid-write finds the old pick or the
+  new one. The file and its temp file (`origin-painter-pick.<pid>.tmp`, left over only if a write dies
+  before its rename) are git-ignored, so the deploy still finds the live tree clean.
 
 **Probing a painter.** Run it where the brain's probe runs, in a feature-branch worktree on the computer
 that holds the key, never in the live checkout; commit the list there. The painter can be picked once
@@ -701,19 +708,44 @@ each picture names the painter in `art`. The page keeps the `model` the origin a
 record of the last picture (`app/v3/dream-stage.js:1609`), in memory; it is not shown on screen.
 
 **On the phone.** The settings screen (the 🧠 panel's Settings tab) has a "dream painter" row under "the
-brain dial", from the config's `painter`, as it stood when the page loaded:
+brain dial", from the config's `painter` as it stood when the page loaded, or from the answer to the
+phone's last pick. Its second line says the pick is one for every device, unlike the brain dial, which
+each phone keeps for itself:
 
 | `painter` | The row |
 |---|---|
-| `{source: "picked", slug}` | `<slug>, picked on the computer` |
+| `{source: "picked", slug}` | `<slug>, picked`, or `<slug> (trial), picked` for a trial painter |
 | `{source: "default", slug}` | `<slug>: the fallback, because nothing is picked` |
 | `{source: "none", cause: "env_off"}` | `no dream pictures: DREAM_ART_PAINTER is off` |
 | `{source: "none", cause: "pick_off"}` | `no dream pictures: the pick is off` |
 | `{source: "none", cause: "not_probed", slug}` | `no dream pictures: the pick, <slug>, has no passing probe` |
 | `{source: "none", cause: "not_listed", slug}` | `no dream pictures: <slug> is not on the painter list` |
 
-An origin that sends no `painter`, such as growbot.dev, shows no row. The row is the fork's own change to
-the upstream author's page; a test in `origin-server.test.mjs` fails if a later copy of the page drops it.
+Tapping the row opens it, the way the brain dial's row opens, into one button per painter in
+`painter.choices`: every painter on the list the origin holds with a passed probe, in the list's
+order, a trial painter marked `· trial`. The painter picked now is lit. A tap on any other painter
+picks it. A trial painter takes two taps, as resetting the brain does: the first says the dream's
+words may be kept by whoever paints them and shows a red "yes, paint with it" and "cancel"; the
+second, on the red button, picks it. There is no `off` and no "back to default" here: on the phone,
+the "Dream pictures" row turns pictures off for that phone.
+
+`POST /api/painter` takes `{"slug": "<painter>"}`, checks it against the painter list the origin
+read at its start (not a fresh read of the file), so a pick it takes is one it will paint with, and
+writes it. It answers 200 with the config's `painter` as it is after the write, and the row redraws
+from that answer; other open pages show the pick on their next load. With `DREAM_ART_PAINTER=off`
+the pick is saved and the row says pictures are off.
+
+| The request | The answer; the pick file |
+|---|---|
+| a painter on the list, with a passed probe | 200 `{source, slug, choices}` as the config would answer now; written |
+| any other slug: not on the list, no passing probe, `off`, an empty one, `constructor`, `__proto__`, or none | 400 `not_a_painter`; unchanged |
+| a body that is not JSON, or empty | 400 `not_json`; unchanged |
+| a body over 1 KiB | 413 `too_big`; unchanged |
+| no `Origin`, or another one | 403, by the guard; unchanged |
+
+An origin that sends no `painter`, such as growbot.dev, shows no row. The row, its picker and their
+line in the panel's click handler are the fork's own change to the upstream author's page; a test in
+`origin-server.test.mjs` fails if a later copy of the page drops any of them.
 
 **What a pick costs the phone.** A painter that passes the probe can still fail dreams: the probe's
 prompt is neutral, painters filter content differently, and a slow one's speed varies. Three dreams in a

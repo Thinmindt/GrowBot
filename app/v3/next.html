@@ -16650,16 +16650,33 @@ function wRow(id,ic,tint,title,sub){ var open=(W.open===id);
     '<span class="gbkTt"><b>'+title+'</b><small>'+sub+'</small></span>'+
     '<span class="gbkWar'+(open?" open":"")+'">&#8964;</span></button>'; }
 /*DREAM-PAINTER{*/
-/* The fork's own line (growbot-47), not the upstream author's: the dream painter as the fork's creature origin
-   (bench/origin-server.mjs) names it in /api/config's `painter`, its slug and whether it was picked on the computer or is
-   the fallback, or why there are no pictures. An origin that sends no `painter` (growbot.dev, an older origin) gets no row.
-   bench/origin-server.test.mjs pins this block, so a later copy of the upstream page that drops it fails the bench tests. */
+/* The fork's own row (growbot-47, growbot-48), not the upstream author's: the dream painter as the fork's creature origin
+   (bench/origin-server.mjs) names it in /api/config's `painter`, its slug and whether it was picked or is the fallback, or
+   why there are no pictures, and a picker of the painters it offers (`choices`). A pick is one for every device, written
+   on the origin by POST /api/painter, and the row redraws from that answer. A trial painter takes two taps, as the brain
+   reset does: tap one arms it (W.rs "paint", W.pa), tap two on the red button picks it. An origin that sends no `painter`
+   (growbot.dev) gets no row. bench/origin-server.test.mjs pins this block and its line in the panel's click handler, so a
+   later copy of the upstream page that drops either fails the bench tests. */
+function painterTrial(p,slug){ return (p.choices||[]).some(function(c){ return c.slug===slug&&c.trial; }); }
 function painterLine(p){
-  if(p.source==="picked") return p.slug+", picked on the computer";
+  if(p.source==="picked") return p.slug+(painterTrial(p,p.slug)?" (trial)":"")+", picked";
   if(p.source==="default") return p.slug+": the fallback, because nothing is picked";
   return "no dream pictures: "+{env_off:"DREAM_ART_PAINTER is off",pick_off:"the pick is off",not_probed:"the pick, "+p.slug+", has no passing probe",not_listed:p.slug+" is not on the painter list"}[p.cause]; }
 function painterRow(p){ if(!p) return "";
-  return '<div class="gbkWrow" style="cursor:default"><span class="gbkIco">'+px("dream",3)+'</span><span class="gbkTt"><b>dream painter</b><small>'+esc(painterLine(p))+'</small></span></div>'; }
+  var h=wRow("painter","dream","","dream painter",esc(painterLine(p))+"<br>one pick for every device, not per phone like the brain dial");
+  if(W.open!=="painter") return h;
+  h+='<div class="gbkWpane"><div class="gbkWopts">'+(p.choices||[]).map(function(c){ var on=(p.source==="picked"&&p.slug===c.slug);
+    return '<button type="button" class="gbkWbtn" data-paint="'+esc(c.slug)+'" aria-pressed="'+on+'"'+(on?' style="border-color:#37E0C8;color:#37E0C8"':'')+'>'+esc(c.slug)+(c.trial?" \u00b7 trial":"")+'</button>'; }).join("")+'</div>';
+  if(W.rs==="paint") h+='<div class="gbkWnote" style="border-left:3px solid #FFB24D;padding-left:10px;color:#E8F6FF">'+esc(W.pa)+' is a trial painter: the dream\'s words may be kept by whoever paints them.</div>'+
+    '<div class="gbkWopts"><button type="button" class="gbkWbtn" data-paint="'+esc(W.pa)+'" data-go="1" style="border-color:#FF6B81;color:#FF6B81">yes, paint with it</button><button type="button" class="gbkWbtn" data-paint="">cancel</button></div>';
+  if(W.note==="paint") h+='<div class="gbkWnote" style="border-left:3px solid #FFB24D;padding-left:10px;color:#F0B35D">couldn\'t save that, try again</div>';
+  return h+'</div>'; }
+function painterTap(slug,go){
+  if(!slug){ W.rs=""; W.note=""; renderBrainP(); return; }
+  if(!go&&painterTrial(window.orCfg.painter,slug)){ W.rs="paint"; W.pa=slug; W.note=""; renderBrainP(); return; }
+  fetch("/api/painter",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({slug:slug})})
+    .then(function(r){ if(!r.ok) throw new Error(r.status); return r.json(); })
+    .then(function(a){ window.orCfg.painter=a; W.rs=""; W.note=""; renderBrainP(); },function(){ W.note="paint"; renderBrainP(); }); }
 /*}DREAM-PAINTER*/
 /* 1117 RESET HIS BRAIN, in the soul row (the host's brainReset / brainUndo do the work, see BRAIN-RESET). Tap one only arms
    it (W.rs) and says what happens; tap two, on the red button, does it. "undo reset" shows while the copy is kept. */
@@ -16966,7 +16983,7 @@ function roomHTML(){ var h="";
         '<div class="gbkWopts"><button type="button" class="gbkWbtn" id="gbkCsUse" disabled>use this brain</button></div>';
     h+='<div class="gbkWopts"><button type="button" class="gbkWbtn" id="gbkCsDef">use default</button></div></div></div>';
   }
-  h+=painterRow(window.orCfg&&window.orCfg.painter);   // the fork's dream painter line, under the brain dial (DREAM-PAINTER, beside wRow)
+  h+=painterRow(window.orCfg&&window.orCfg.painter);   // the fork's dream painter row and picker, under the brain dial (DREAM-PAINTER, beside wRow)
   var eN=eyeNow();
   h+=wRow("eye","see","","eye",eN==="front"?"front camera":"back camera");
   if(W.open==="eye"){ var lk=lastLookSrc();
@@ -17362,6 +17379,7 @@ g("gbkBBody").addEventListener("click",function(e){
    return; }
  if(c("#gbkCsUse")){ var use=g("gbkCsUse"); if(!use||use.disabled) return; kick("csUse"); W.dialMoved=false; syncBrainDial(); return; }
  if(c("#gbkCsDef")){ kick("csDefault"); W.dialMoved=false; syncBrainDial(); return; }
+ if((x=c("[data-paint]"))){ painterTap(x.getAttribute("data-paint"),x.hasAttribute("data-go")); return; }   // the fork's painter picker (DREAM-PAINTER)
  });
 g("gbkBBody").addEventListener("input",function(e){
  if(e.target&&e.target.id==="gbkCsDial"&&!e.target.disabled){

@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import path from 'node:path';
-import { PAGE_CONTRACT, DEFAULT_PAINTER_MODEL, ASPECTS, AS_ASKED, MAX_PANELS, MAX_SCENE, GAP_MS, FUSE_PER_HOUR, PAINT_MS, PAINTERS, painterFromEnv, painterFor, nearShape, createArtGuard, readPicture } from './origin-dream-art.mjs';
+import { PAGE_CONTRACT, DEFAULT_PAINTER_MODEL, ASPECTS, AS_ASKED, MAX_PANELS, MAX_SCENE, GAP_MS, FUSE_PER_HOUR, PAINT_MS, PAINTERS, painterFromEnv, painterFor, pickable, pickPainter, nearShape, createArtGuard, readPicture } from './origin-dream-art.mjs';
 import { use } from './origin-use.mjs';
 import { createOriginServer } from './origin-server.mjs';
 import { PRIVACY } from './origin-brain.mjs';
@@ -265,6 +265,36 @@ test('use refuses a painter that is not on the list with a passed probe, and lea
   use('x/plain', { list, pick });
   assert.equal(use('x/untried', { list, pick }), 'not used: x/untried is not on the painter list with a passed probe');
   assert.equal(fs.readFileSync(pick, 'utf8'), 'x/plain\n');
+});
+
+test('the phone\'s choices are the probed painters in the list\'s order, each trial painter marked', () => {
+  assert.deepEqual(pickable(LISTED), [{ slug: 'x/wide' }, { slug: 'x/plain' }, { slug: 'x/trial', trial: true }]);
+});
+
+test('a pick is only a painter the list holds as its own key with a passed probe', (t) => {
+  const { pick } = dial(t);
+  assert.equal(pickPainter(LISTED, 'x/trial', pick), true);
+  for (const slug of ['x/untried', 'x/gone', '', 'constructor', '__proto__', 'off', undefined]) assert.equal(pickPainter(LISTED, slug, pick), false, String(slug));
+  assert.equal(pickPainter(Object.create(LISTED), 'x/wide', pick), false); // on the list's prototype, not the list
+  assert.equal(fs.readFileSync(pick, 'utf8'), 'x/trial\n');
+});
+
+test('a pick is written to a temp file and renamed over the pick, so a read mid-write finds the old pick', (t) => {
+  const { list, pick } = dial(t);
+  use('x/plain', { list, pick });
+  const seen = [];
+  const write = fs.writeFileSync;
+  t.mock.method(fs, 'writeFileSync', (file, ...rest) => {
+    seen.push([path.basename(file), fs.readFileSync(pick, 'utf8')]); // what a call reading the pick now would find
+    return write(file, ...rest);
+  });
+  use('x/wide', { list, pick });
+  use('off', { list, pick });
+  t.mock.restoreAll();
+  const temp = `origin-painter-pick.${process.pid}.tmp`;
+  assert.deepEqual(seen, [[temp, 'x/plain\n'], [temp, 'x/wide\n']]);
+  assert.equal(fs.readFileSync(pick, 'utf8'), 'off\n');
+  assert.deepEqual(fs.readdirSync(path.dirname(pick)).sort(), ['origin-painter-pick', 'origin-painters.json']); // no temp file left
 });
 
 test('the route reads the pick on every call with no restart; the guards hold across a change of pick, and it never clears the fuse', async (t) => {

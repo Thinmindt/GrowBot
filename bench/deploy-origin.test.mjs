@@ -5,7 +5,9 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { deploy } from './deploy-origin.mjs';
+import { savePick } from './origin-dream-art.mjs';
 import { createOriginServer } from './origin-server.mjs';
 import { createStore } from './origin-store.mjs';
 
@@ -92,6 +94,23 @@ test('a dirty live tree is refused; the same tree, clean, deploys and restarts o
   assert.equal(await r.deploy(), 0);
   assert.deepEqual([r.head(), r.restartedOn], [next, next]);
   assert.match(r.lines.at(-1), /deployed .*: growbot-origin@someone\.service answers \/api\/config/);
+});
+
+test('a pick write that dies before its rename leaves a temp file the repository ignores, and the deploy still runs', async (t) => {
+  const r = await setup(t);
+  fs.copyFileSync(fileURLToPath(new URL('../.gitignore', import.meta.url)), path.join(r.remote, '.gitignore'));
+  r.push(PASS + '// with the repository\'s .gitignore\n');
+  git(r.live, 'pull', '--quiet', '--ff-only');
+  t.mock.method(fs, 'renameSync', () => {
+    throw new Error('died');
+  });
+  assert.throws(() => savePick(path.join(r.live, 'bench', 'origin-painter-pick'), 'x/p'));
+  t.mock.restoreAll();
+  assert.equal(git(r.live, 'status', '--porcelain', '--ignored'), `!! bench/origin-painter-pick.${process.pid}.tmp`);
+
+  const next = r.push(PASS + '// next\n');
+  assert.equal(await r.deploy(), 0);
+  assert.deepEqual([r.head(), r.restartedOn], [next, next]);
 });
 
 test('failing tests on the fetched commit leave HEAD and the service alone and are named; passing tests restart', async (t) => {
