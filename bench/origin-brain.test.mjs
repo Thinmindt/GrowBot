@@ -133,6 +133,12 @@ test('the no-training and zero-retention fields are set over whatever provider r
   assert.deepEqual(upstreamBody(pageBody({ provider: asked })).provider, { ...asked, data_collection: 'deny', zdr: true });
 });
 
+// Closes a test server with its open connections, which close() alone leaves waiting.
+function shut(server) {
+  server.closeAllConnections();
+  server.close();
+}
+
 // A stand-in for OpenRouter, and a server that hands every request to callBrain.
 async function rig(t, upstream, { key = 'test-key', map = { 'google/gemini-3.8-flash': {} } } = {}) {
   const seen = [];
@@ -143,17 +149,21 @@ async function rig(t, upstream, { key = 'test-key', map = { 'google/gemini-3.8-f
     upstream(req, res);
   });
   await new Promise((r) => or.listen(0, '127.0.0.1', r));
-  t.after(() => or.close());
+  t.after(() => shut(or));
   const notes = [];
   const front = http.createServer(async (req, res) => {
     let raw = '';
     for await (const c of req) raw += c;
     const note = {};
     notes.push(note);
-    callBrain(res, raw, { stream: req.url === '/stream', map, base: `http://127.0.0.1:${or.address().port}/api/v1`, key, note });
+    // A throw answers 500 here, so a broken adapter fails its test instead of leaving it waiting.
+    callBrain(res, raw, { stream: req.url === '/stream', map, base: `http://127.0.0.1:${or.address().port}/api/v1`, key, note }).catch(() => {
+      res.writeHead(500);
+      res.end('rig: callBrain threw');
+    });
   });
   await new Promise((r) => front.listen(0, '127.0.0.1', r));
-  t.after(() => front.close());
+  t.after(() => shut(front));
   return { port: front.address().port, seen, notes };
 }
 
