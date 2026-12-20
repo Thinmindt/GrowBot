@@ -17,7 +17,8 @@
  *   with OPENROUTER_API_KEY in the environment. Optional: ORIGIN_APP_DIR (default app/),
  *   ORIGIN_THIRD_PARTY_DIR (default bench/third-party), ORIGIN_BRAIN_MAP (default bench/origin-brain-map.json),
  *   DREAM_ART_PAINTER (an OpenRouter image model, default google/gemini-3.1-flash-image, or off), the
- *   painter when there is no pick from the painter list (bench/origin-use.mjs).
+ *   painter when there is no pick from the painter list (bench/origin-use.mjs), and off whatever the pick,
+ *   ORIGIN_PAINTER_PICK (default bench/origin-painter-pick).
  */
 
 import http from 'node:http';
@@ -303,7 +304,7 @@ if (path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
     process.exit(1);
   }
   const painters = JSON.parse(fs.readFileSync(PAINTERS, 'utf8'));
-  const painter = () => painterFor(env, painters, PICK);
+  const painter = () => painterFor(env, painters, env.ORIGIN_PAINTER_PICK || PICK);
   const server = createOriginServer({
     originUrl: env.ORIGIN_URL,
     appDir: env.ORIGIN_APP_DIR || path.join(__dirname, '..', 'app'),
