@@ -110,14 +110,12 @@ async function servedBy(base, key, id, wait, limit) {
   }
 }
 
-// OpenRouter's public zero-retention list, or null when it cannot be read.
+// OpenRouter's public zero-retention list; none when it cannot be read.
 async function zeroRetention(base, limit) {
   try {
-    const res = await fetch(base + '/endpoints/zdr', { signal: AbortSignal.timeout(limit) });
-    const { data } = await res.json();
-    return res.ok && Array.isArray(data) ? data : null;
+    return (await (await fetch(base + '/endpoints/zdr', { signal: AbortSignal.timeout(limit) })).json()).data;
   } catch {
-    return null;
+    return undefined;
   }
 }
 

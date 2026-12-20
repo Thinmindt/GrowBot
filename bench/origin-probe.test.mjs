@@ -121,9 +121,10 @@ const ZDR = [
 
 // A stand-in for OpenRouter's Images API, its activity records and its zero-retention list. `images`
 // answers each picture call; `served` names the provider each record shows; the first `late` record
-// reads are 404, as a record not written yet; with `hang`, picture calls are never answered; with
-// `drop`, record reads are cut off; with `zdrDown`, the zero-retention list answers 500.
-async function painterRig(t, { images = byShape, served = () => 'Google', late = 0, hang = false, drop = false, zdrDown = false } = {}) {
+// reads are 404, as a record not written yet; with `hang`, picture calls are never answered, and
+// with `recordHang` record reads; `zdr` is 'down' for a 500 from the zero-retention list, 'hang' for
+// none. `limit` is the probe's time limit.
+async function painterRig(t, { images = byShape, served = () => 'Google', late = 0, hang = false, recordHang = false, zdr, limit } = {}) {
   const seen = [];
   let reads = 0;
   const or = http.createServer(async (req, res) => {
@@ -134,9 +135,12 @@ async function painterRig(t, { images = byShape, served = () => 'Google', late =
       res.writeHead(status, { 'content-type': 'application/json', ...headers });
       res.end(JSON.stringify(body));
     };
-    if (req.url === '/api/v1/endpoints/zdr') return zdrDown ? json(500, { error: { message: 'down' } }) : json(200, { data: ZDR });
+    if (req.url === '/api/v1/endpoints/zdr') {
+      if (zdr === 'hang') return;
+      return zdr === 'down' ? json(500, { error: { message: 'down' } }) : json(200, { data: ZDR });
+    }
     if (req.url.startsWith('/api/v1/generation?')) {
-      if (drop) return req.socket.destroy();
+      if (recordHang) return;
       const id = new URL(req.url, 'http://or').searchParams.get('id');
       return reads++ < late ? json(404, { error: { message: 'not found' } }) : json(200, { data: { id, provider_name: served(id) } });
     }
@@ -156,7 +160,7 @@ async function painterRig(t, { images = byShape, served = () => 'Google', late =
   const text = JSON.stringify(PAINTERS, null, 2) + '\n';
   fs.writeFileSync(list, text);
   const waits = [];
-  const run = (slug, more) => probePainter(slug, { base: `http://127.0.0.1:${or.address().port}/api/v1`, key: 'test-key', list, wait: async (ms) => waits.push(ms), ...more });
+  const run = (slug, more) => probePainter(slug, { base: `http://127.0.0.1:${or.address().port}/api/v1`, key: 'test-key', list, limit, wait: async (ms) => waits.push(ms), ...more });
   const pictures = () => seen.filter((s) => s.path === '/api/v1/images');
   return { run, seen, pictures, waits, text, read: () => fs.readFileSync(list, 'utf8') };
 }
@@ -227,13 +231,13 @@ test('a refusal, a link, an answer that is not a picture or not the shape asked,
   assert.equal(read(), text);
 });
 
-test('a call whose activity record does not show a zero-retention provider of that painter refuses it; a record that is late is asked again', async (t) => {
+test('a call whose activity record does not show a zero-retention provider of that painter refuses it; a record that is late is asked again', { timeout: 10000 }, async (t) => {
   for (const [slug, more, said] of [
     ['x/listed', { served: () => 'Google AI Studio' }, /^refused: OpenRouter's record of the call at 21:9 \(gen-1\) shows Google AI Studio, not a zero-retention provider of x\/listed$/],
     ['x/listed', { served: (id) => (id === 'gen-2' ? 'Somebody Else' : 'Google') }, /^refused: .* at 9:16 \(gen-2\) shows Somebody Else/],
     ['x/other', {}, /^refused: .* shows Google, not a zero-retention provider of x\/other$/], // on the list, with another provider
     ['x/listed', { late: 5 }, /^refused: .* shows no record \(OpenRouter answered 404\), not/],
-    ['x/listed', { drop: true }, /^refused: .* shows no record \(no answer\), not/],
+    ['x/listed', { recordHang: true, limit: 200 }, /^refused: .* shows no record \(no answer\), not/],
   ]) {
     const { run, read, text } = await painterRig(t, more);
     assert.match(await run(slug), said);
@@ -245,10 +249,12 @@ test('a call whose activity record does not show a zero-retention provider of th
   assert.equal(seen.filter((s) => s.path.startsWith('/api/v1/generation')).length, 6);
 });
 
-test('a zero-retention list that cannot be read adds nothing, and no picture is bought', async (t) => {
-  const { run, pictures, read, text } = await painterRig(t, { zdrDown: true });
-  assert.equal(await run('x/listed'), "not added: OpenRouter's zero-retention list could not be read");
-  assert.deepEqual([pictures().length, read()], [0, text]);
+test('a zero-retention list that cannot be read adds nothing, and no picture is bought', { timeout: 10000 }, async (t) => {
+  for (const zdr of ['down', 'hang']) {
+    const { run, pictures, read, text } = await painterRig(t, { zdr, limit: 200 });
+    assert.equal(await run('x/listed'), "not added: OpenRouter's zero-retention list could not be read", zdr);
+    assert.deepEqual([pictures().length, read()], [0, text]);
+  }
 });
 
 test('two painters probed at once both keep their probe on the list', async (t) => {
