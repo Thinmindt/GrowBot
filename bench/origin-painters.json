@@ -96,5 +96,157 @@
         }
       ]
     }
+  },
+  "bytedance-seed/seedream-5-0-flash": {
+    "trial": true,
+    "shapes": {
+      "21:9": "21:9",
+      "16:9": "16:9",
+      "3:2": "3:2",
+      "4:3": "4:3",
+      "1:1": "1:1",
+      "3:4": "3:4",
+      "2:3": "2:3",
+      "9:16": "9:16"
+    },
+    "probed": {
+      "date": "2026-12-20",
+      "shapes": {
+        "21:9": "21:9",
+        "16:9": "16:9",
+        "3:2": "3:2",
+        "4:3": "4:3",
+        "1:1": "1:1",
+        "3:4": "3:4",
+        "2:3": "2:3",
+        "9:16": "9:16"
+      },
+      "trial": true,
+      "calls": [
+        {
+          "shape": "21:9",
+          "ms": 13293,
+          "bytes": 221136,
+          "type": "jpeg",
+          "width": 2048,
+          "height": 878,
+          "cost": 0.018,
+          "generation": "gen-img-1797782851-x0aZJzTNOSbB3uIEpkR4",
+          "provider": "Seed"
+        },
+        {
+          "shape": "9:16",
+          "ms": 16202,
+          "bytes": 255288,
+          "type": "jpeg",
+          "width": 1152,
+          "height": 2048,
+          "cost": 0.018,
+          "generation": "gen-img-1797782876-6slA3L7TzP6n8IXcAqi4",
+          "provider": "Seed"
+        }
+      ]
+    }
+  },
+  "black-forest-labs/flux.2-klein-4b": {
+    "trial": true,
+    "shapes": {
+      "21:9": "21:9",
+      "16:9": "16:9",
+      "3:2": "3:2",
+      "4:3": "4:3",
+      "1:1": "1:1",
+      "3:4": "3:4",
+      "2:3": "2:3",
+      "9:16": "9:16"
+    },
+    "probed": {
+      "date": "2026-12-20",
+      "shapes": {
+        "21:9": "21:9",
+        "16:9": "16:9",
+        "3:2": "3:2",
+        "4:3": "4:3",
+        "1:1": "1:1",
+        "3:4": "3:4",
+        "2:3": "2:3",
+        "9:16": "9:16"
+      },
+      "trial": true,
+      "calls": [
+        {
+          "shape": "21:9",
+          "ms": 3263,
+          "bytes": 512709,
+          "type": "jpeg",
+          "width": 2400,
+          "height": 1024,
+          "cost": 0.016,
+          "generation": "gen-img-1797782903-VHpn9n5GZYflrUirt1nZ",
+          "provider": "Black Forest Labs"
+        },
+        {
+          "shape": "9:16",
+          "ms": 3265,
+          "bytes": 457832,
+          "type": "jpeg",
+          "width": 1024,
+          "height": 1824,
+          "cost": 0.015,
+          "generation": "gen-img-1797782917-5js29V9W9Ff1Py2fn2Kp",
+          "provider": "Black Forest Labs"
+        }
+      ]
+    }
+  },
+  "google/gemini-nano-banana-3": {
+    "hand": true,
+    "shapes": {
+      "21:9": "21:9",
+      "16:9": "16:9",
+      "3:2": "3:2",
+      "4:3": "4:3",
+      "1:1": "1:1",
+      "3:4": "3:4",
+      "2:3": "2:3",
+      "9:16": "9:16"
+    },
+    "probed": {
+      "date": "2026-12-20",
+      "shapes": {
+        "21:9": "21:9",
+        "16:9": "16:9",
+        "3:2": "3:2",
+        "4:3": "4:3",
+        "1:1": "1:1",
+        "3:4": "3:4",
+        "2:3": "2:3",
+        "9:16": "9:16"
+      },
+      "calls": [
+        {
+          "shape": "21:9",
+          "ms": 6691,
+          "bytes": 578539,
+          "type": "jpeg",
+          "width": 1493,
+          "height": 640,
+          "cost": 0.038244,
+          "generation": "gen-img-1797782931-Piuyi4oYis5ORvL0Yx6F",
+          "provider": "Google"
+        },
+        {
+          "shape": "9:16",
+          "ms": 10014,
+          "bytes": 653808,
+          "type": "jpeg",
+          "width": 756,
+          "height": 1344,
+          "cost": 0.0410865,
+          "generation": "gen-img-1797782949-TgCiZRDrdFONUvuAiu6L",
+          "provider": "Google"
+        }
+      ]
+    }
   }
 }
