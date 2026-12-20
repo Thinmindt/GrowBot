@@ -392,10 +392,10 @@ test('a state file that does not read as page loads stops the run and leaves the
 
 // ---- The tables ----
 
-test('the tables hold only [a-z0-9_] names and 16-hex shas, and the why tables name 766af4d5', () => {
+test('the tables hold only [a-z0-9_] names and 16-hex shas, and the why tables name da8edf9e', () => {
   const names = [...GAIT.values(), ...STOCK_WALKS.values(), ...PACE_WALKS.values()];
   for (const t of [END_WHY, FALLBACK_WHY, GETUP_WHY]) {
-    assert.equal(t.from, '766af4d5');
+    assert.equal(t.from, 'da8edf9e');
     names.push(...t.words.keys(), ...t.words.values());
   }
   for (const n of names) assert.match(n, /^[a-z0-9_]+$/);

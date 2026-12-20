@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 // the page adds later comes out as `other`, and a key it adds later is counted as unlisted, so a rise in
 // either says the tables need a look. A test fails when any of the five differs at HEAD; the tables and the
 // key list are then read again and FROM moves for all of them at once.
-export const FROM = '766af4d5';
+export const FROM = 'da8edf9e';
 export const FROM_FILES = ['app/v3/next.html', 'app/v3/soul.js', 'app/v3/prompts.js', 'app/getup-agent.js', 'policies/index.json'];
 
 export const KEEP_DAYS = 14; // raw files older than this are deleted
