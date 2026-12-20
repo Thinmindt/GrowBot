@@ -262,7 +262,7 @@ unset k
 
 Optional: `ORIGIN_APP_DIR` (default `app/`), `ORIGIN_THIRD_PARTY_DIR` (default `bench/third-party/`,
 git-ignored), `ORIGIN_BRAIN_MAP` (default [origin-brain-map.json](origin-brain-map.json), the brain's
-list of slugs, below), `DREAM_ART_PAINTER` (the dream painter, below). Then, on the
+list of slugs, below), `DREAM_ART_PAINTER` (the dream painter when none is picked, below). Then, on the
 computer that runs Tailscale, next to the bench's mapping on 443:
 
 ```bash
@@ -542,18 +542,21 @@ eight shapes. The route builds a prompt from those words and paints on OpenRoute
 the same key as the brain. The dream's words go to OpenRouter and the provider it routes to, never to
 the log. Nothing is stored.
 
-**The painter.** `DREAM_ART_PAINTER` names an OpenRouter image model; unset, it is Nano Banana 2,
-`google/gemini-3.1-flash-image`, about 7 cents a picture ($0.067 on the recorded call);
-`off` turns pictures off. It is read on every call, by the route and by the config's `da`, so `off` and
-`da: 0` always agree; a page that already had pictures loads its dream stage once more, and from the
-next load is told the dream the old way. With `off` the server still starts, and its first lines name
-the painter, or `off`. A running server's environment does
-not change, so changing the painter means a restart.
+**The painter.** The operator's pick from the painter list ([The painter dial](#the-painter-dial),
+below) when there is one. With no pick, `DREAM_ART_PAINTER` names an OpenRouter image model; unset, it
+is Nano Banana 2, `google/gemini-3.1-flash-image`, about 7 cents a picture ($0.067 on the recorded
+call); `off` turns pictures off, whatever the pick. The painter is read on every call, by the route and by the config's
+`da`, so `off` and `da: 0` always agree; a page that already had pictures loads its dream stage once
+more, and from the next load is told the dream the old way. With `off` the server still starts, and its
+first lines name the painter, or `off`. A pick takes effect at the next call; a running server's
+environment does not change, so changing `DREAM_ART_PAINTER` means a restart.
 
 **What goes up.** `POST https://openrouter.ai/api/v1/images` with the key, the content type and
-`{model, prompt, aspect_ratio, n: 1, response_format: "b64_json", provider: {data_collection: "deny",
-zdr: true}}`: the page's shape as it is, the picture's bytes inline rather than a stored copy behind a
-link, and the brain's no-training, zero-retention routing. Whether the Images API honours that routing
+`{model, prompt, aspect_ratio, quality, n: 1, response_format: "b64_json", provider: {data_collection:
+"deny", zdr: true}}`: the painter's `aspect_ratio` for the page's shape (from its list entry; the page's
+shape as it is for `DREAM_ART_PAINTER`'s painter), its `quality` only when its entry has one, the
+picture's bytes inline rather than a stored copy behind a link, and the brain's no-training,
+zero-retention routing. Whether the Images API honours that routing
 is what the day-1 call below checks. The answer's `data[0].b64_json` and `media_type` (PNG, JPEG or
 WebP) become the page's `dataUrl`, with the model and `usage.cost` when OpenRouter gives one. An answer
 with a `url` in place of the bytes is refused rather than fetched from a second host.
@@ -567,8 +570,12 @@ can still be billed:
   Pictures then stay off until the server restarts: 503 `art_hold`, and one line on stderr.
 
 The page asks for at most about six pictures an hour, so only the moon button pressed again and again,
-or a bug, reaches the fuse. Ten calls cost about 70 cents on Nano Banana 2. The page's own breaker stops
-a phone asking for the rest of the UTC day after three dreams in a row with no picture.
+or a bug, reaches the fuse. The fuse counts calls, not money: a trip, ten calls, costs about 14 cents
+on FLUX.2 Klein, 70 cents on Nano Banana 2 and $2.10 on GPT Image 2 at high quality, by the painter
+(OpenRouter's own per-picture tests of 2026-09, untried here). Changing the pick never clears it; only a
+restart does. A refused call's log line carries the guard's tag in `refused`. The
+page's own breaker stops a phone asking for the rest of the UTC day after three dreams in a row with no
+picture.
 
 **What the page gets.**
 
@@ -577,11 +584,13 @@ a phone asking for the rest of the UTC day after three dreams in a row with no p
 | a picture | 200 `{dataUrl: "data:image/png;base64,...", model, usage: {cost}}`, or JPEG or WebP as OpenRouter sent it |
 | a person's own OpenRouter key (`x-openrouter-key`, with `imageModel`) | 501 `no_own_key`; the key is not read |
 | JSON not in the page's shape | 400 `bad_request` |
-| `DREAM_ART_PAINTER=off` | 503 `art_off` |
+| pictures off: `DREAM_ART_PAINTER=off`, or the pick is `off`, is not on the painter list with a passed probe, or its entry changed since its probe | 503 `art_off` |
 | the guard | 429 `art_busy`, 429 `art_soon`, 503 `art_hold` |
 | OpenRouter fails, refuses, answers with a link, or takes over 25 s (the page gives up at 30) | 502 `art_down` |
+| a body that is not JSON (the page always sends JSON) | the server's generic 500 `{ok: false, error: "failed"}` |
 
-Every error is a bare tag, never OpenRouter's wording, which can echo the prompt. The call is dropped
+Every error but the last is a bare tag of the route's own, and none is OpenRouter's wording, which can
+echo the prompt. The call is dropped
 when the phone gives up. A test cuts the page's request code (`DreamHooks._paint`,
 `app/v3/dream-stage.js`) out of the page and compares the headers it sends and the fields it sends and
 reads with the route's own list, so a change to the page fails it.
@@ -606,6 +615,81 @@ row showing any other provider means the Images API did not honour the routing. 
 default, so run this before the origin restarts on a version that has them, and until the row shows
 a zero-retention provider, start the origin with `DREAM_ART_PAINTER=off` (for the service, see
 [Always on](#always-on)).
+
+### The painter dial
+
+The painter is picked on this computer, never from the phone: the page sends no painter (the house
+picks its own), and a route the phone could reach to pick one would be a way in. Three pieces:
+
+- **The painter list**, [origin-painters.json](origin-painters.json), apart from the brain's. Each
+  entry maps the page's eight shapes to the `aspect_ratio` that painter is asked for, and may carry a
+  `quality`. It ships with Nano Banana 2 and Nano Banana 2 Flash-Lite
+  (`google/gemini-3.1-flash-lite-image`, about 3 cents a picture), each taking the page's shapes as
+  they are.
+- **The probe**, `origin-probe.mjs --painter <slug>`: two pictures, at 21:9 and 9:16, asked as the route
+  asks them. It records its result on the painter's entry only if the painter passes.
+- **`use`**, `origin-use.mjs <painter>`, run in the live checkout: writes the pick to
+  `bench/origin-painter-pick`, beside the list. The origin reads it on every call, so no restart.
+  The file is git-ignored, so the deploy still finds the live tree clean.
+
+**Probing a painter.** Run it where the brain's probe runs, in a feature-branch worktree on the computer
+that holds the key, never in the live checkout; commit the list there. The painter can be picked once
+that commit is deployed. A probe costs two pictures: about 13 cents on Nano Banana 2.
+
+```bash
+read -rs k
+OPENROUTER_API_KEY="$k" node bench/origin-probe.mjs --painter google/gemini-3.1-flash-lite-image
+unset k
+```
+
+Each call sends a fixed neutral prompt, the entry's shape for the page's 21:9 or 9:16, its quality if
+any, `response_format: "b64_json"` and the route's provider block. A pass needs, on both calls:
+
+- a 200 within 20 s, which leaves room under the route's 25 s;
+- `data[0].b64_json` that decodes to a PNG, JPEG or WebP picture within a tenth of the shape asked
+  (width over height);
+- OpenRouter's activity record of the call (`GET /api/v1/generation?id=<X-Generation-Id>`, asked five
+  times at most, 2 s apart, while it is not there yet) naming a provider that OpenRouter's zero-retention list
+  (`GET /api/v1/endpoints/zdr`) has for that painter. This shows, per call, whether the Images API kept
+  to the provider block.
+
+The first failure stops the probe and the list is left as it was:
+
+| What happens | The probe |
+|---|---|
+| both calls pass | adds `"probed": {date, quality, shapes, calls: [{shape, ms, bytes, type, width, height, cost, generation, provider}, ...]}` to the entry; `cost` only when the answer has one |
+| OpenRouter's zero-retention list cannot be read | adds nothing, before any picture is bought |
+| a painter not on the list | is tried at the page's shapes as they are, and on a pass goes on marked `"hand": true` |
+| OpenRouter answers anything but 200 (a 404 is expected when no endpoint meets the provider block; untried) | adds nothing, and prints the status and OpenRouter's answer |
+| no answer within 20 s, not a picture, or not the shape asked | adds nothing, and prints which |
+| a link in place of the bytes | refuses the painter: fetching it would mean a second host |
+| the activity record shows a provider not on the zero-retention list for that painter, or no record | refuses the painter, and prints the provider |
+
+On the zero-retention list as read on 2026-12-19, the painters with an entry were Google's (on
+Vertex, `provider_name` "Google") and Microsoft's (on Azure); FLUX.2 Klein and GPT Image 2 had none, so
+the probe would refuse them.
+
+**Picking.** In the live checkout:
+
+```bash
+node bench/origin-use.mjs google/gemini-3.1-flash-lite-image   # a painter with a passed probe
+node bench/origin-use.mjs off                                  # no pictures, no restart
+rm bench/origin-painter-pick                                   # back to DREAM_ART_PAINTER
+```
+
+`use` refuses a painter that is not on the list with a passed probe, or whose entry's quality or shapes
+were changed after it; such a change needs a new probe. A pick file that names one anyway (by hand, or a
+painter later taken off the list) is answered 503 `art_off`. `use` prints the file it wrote, so a pick
+made in another checkout, such as the probe's worktree, shows; the origin reads its own checkout's
+pick. `DREAM_ART_PAINTER=off` still turns pictures off whatever the pick. The origin's log line for
+each picture names the painter in `art`. The page keeps the `model` the origin answered with in its
+record of the last picture (`app/v3/dream-stage.js:1609`), in memory; it is not shown on screen.
+
+**What a pick costs the phone.** A painter that passes the probe can still fail dreams: the probe's
+prompt is neutral, painters filter content differently, and a slow one's speed varies. Three dreams in a
+row with no picture stop the phone asking until the next UTC day, and picking another painter does not
+undo that. Picking `off` mid-session behaves as `DREAM_ART_PAINTER=off` does: the page keeps asking
+until it reloads, gets `art_off`, and its breaker trips after three.
 
 ### Always on
 
@@ -639,7 +723,8 @@ After `wsl --shutdown` the origin stays down until that task's next tick.
   service from `~/.config/growbot-bench.env`, which the unit reads without exporting. Root sets them in
   a drop-in: `systemctl edit growbot-origin@<user>.service`, then under `[Service]` a line such as
   `Environment=DREAM_ART_PAINTER=off`, then restart the service (from systemd's documentation, not
-  tried here).
+  tried here). To turn pictures off with no root and no restart, `node bench/origin-use.mjs off`
+  ([The painter dial](#the-painter-dial)).
 
 To install, as root. Copy the unit, never link it: the checkout is the user's to edit, and whoever
 can edit a unit file chooses what systemd runs as root. Stop an origin started by hand first: while

@@ -4,8 +4,12 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import fs from 'node:fs';
 import { once } from 'node:events';
+import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { PAGE_CONTRACT, DEFAULT_PAINTER_MODEL, ASPECTS, MAX_PANELS, MAX_SCENE, GAP_MS, FUSE_PER_HOUR, PAINT_MS, painterFromEnv, createArtGuard, readPicture } from './origin-dream-art.mjs';
+import os from 'node:os';
+import path from 'node:path';
+import { PAGE_CONTRACT, DEFAULT_PAINTER_MODEL, ASPECTS, AS_ASKED, MAX_PANELS, MAX_SCENE, GAP_MS, FUSE_PER_HOUR, PAINT_MS, PAINTERS, painterFromEnv, painterFor, nearShape, createArtGuard, readPicture } from './origin-dream-art.mjs';
+import { use } from './origin-use.mjs';
 import { createOriginServer } from './origin-server.mjs';
 import { PRIVACY } from './origin-brain.mjs';
 import { captureImage } from './openrouter-image-capture.mjs';
@@ -97,13 +101,18 @@ const fails = (status) => (req, res) => {
 
 test('the capture asks as the route asks and records what the pin reads, with the bytes cut', async (t) => {
   const or = await fakeOpenRouter(t, paints({ ...PICTURE, data: [{ b64_json: B64.repeat(3), media_type: 'image/png' }] }));
-  const record = await captureImage(or.base, 'test-key', DEFAULT_PAINTER_MODEL);
+  const record = await captureImage(or.base, 'test-key', painterFromEnv({}));
   assertRouteReads(record);
   assert.deepEqual([record.provider, record.generation, record.answer.data[0].b64_json, record.answer.data[0].b64_length], ['Google Vertex', 'gen-1', B64.repeat(3).slice(0, 64), B64.length * 3]);
   assert.deepEqual([or.seen[0].path, or.seen[0].headers.authorization, or.seen[0].body.model], ['/api/v1/images', 'Bearer test-key', DEFAULT_PAINTER_MODEL]);
   // An answer the route could not use fails the pin: no picture, or not a 200.
   assert.throws(() => assertRouteReads({ ...record, answer: { data: [{ url: 'https://example.com/p.png' }] } }), /no picture/);
   assert.throws(() => assertRouteReads({ ...record, status: 402 }));
+});
+
+test('the capture, run with pictures off, says so and makes no call', () => {
+  const run = spawnSync(process.execPath, [fileURLToPath(new URL('./openrouter-image-capture.mjs', import.meta.url))], { env: { DREAM_ART_PAINTER: 'off' }, encoding: 'utf8' });
+  assert.deepEqual([run.status, run.stdout, run.stderr], [0, 'nothing recorded: DREAM_ART_PAINTER is off; unset it, or name a model, to record one picture\n', '']);
 });
 
 test('the capture keeps an answer it cannot cut as it came: a link in place of the bytes, an error, or a page that is not JSON', async (t) => {
@@ -114,19 +123,19 @@ test('the capture keeps an answer it cannot cut as it came: a link in place of t
       res.writeHead(status, { 'content-type': 'application/json' });
       res.end(JSON.stringify(body));
     });
-    const record = await captureImage(or.base, 'test-key', DEFAULT_PAINTER_MODEL);
+    const record = await captureImage(or.base, 'test-key', painterFromEnv({}));
     assert.deepEqual([record.status, record.answer], [status, body]);
   }
   const or = await fakeOpenRouter(t, (req, res) => {
     res.writeHead(502, { 'content-type': 'text/html', 'x-provider-name': 'Google Vertex' });
     res.end('<html>bad gateway</html>');
   });
-  const record = await captureImage(or.base, 'test-key', DEFAULT_PAINTER_MODEL);
+  const record = await captureImage(or.base, 'test-key', painterFromEnv({}));
   assert.deepEqual([record.status, record.provider, record.text, record.answer], [502, 'Google Vertex', '<html>bad gateway</html>', undefined]);
 });
 
 const ASK = { part: 'image', panorama: true, aspectRatio: '21:9', script: { panels: [{ narration: 'I floated over a sea of milk.' }, { narration: 'A lamp waited on the shore.' }], scene: ['sea', 'lamp'] } };
-const always = () => ({ model: DEFAULT_PAINTER_MODEL });
+const always = () => painterFromEnv({});
 
 async function origin(t, base, more = {}) {
   const server = createOriginServer({ originUrl: ORIGIN, appDir: '.', thirdPartyDir: '.', store: {}, brainMap: {}, brainBase: base, brainKey: 'test-key', painter: always, ...more });
@@ -176,12 +185,12 @@ test('a dream is painted on the Images API with no training or retention, and an
 
 test('the route and the config get the painter from one function, asked on every call', async (t) => {
   const or = await fakeOpenRouter(t, paints());
-  let pick = { model: 'a/painter-one' };
+  let pick = { model: 'a/painter-one', shapes: AS_ASKED };
   let now = 0;
   const port = await origin(t, or.base, { painter: () => pick, artGuard: createArtGuard(() => now) });
   assert.equal((await call(port, { method: 'GET', path: '/api/config' })).json.da, 1);
   await call(port);
-  pick = { model: 'b/painter-two' };
+  pick = { model: 'b/painter-two', shapes: AS_ASKED };
   now += GAP_MS;
   await call(port);
   assert.deepEqual(or.seen.map((s) => s.body.model), ['a/painter-one', 'b/painter-two']);
@@ -192,9 +201,88 @@ test('the route and the config get the painter from one function, asked on every
 });
 
 test('the environment names the painter: the default, another model, or off', () => {
-  assert.deepEqual(painterFromEnv({}), { model: 'google/gemini-3.1-flash-image' });
-  assert.deepEqual(painterFromEnv({ DREAM_ART_PAINTER: 'x/other' }), { model: 'x/other' });
+  assert.deepEqual(painterFromEnv({}), { model: 'google/gemini-3.1-flash-image', shapes: AS_ASKED });
+  assert.deepEqual(painterFromEnv({ DREAM_ART_PAINTER: 'x/other' }), { model: 'x/other', shapes: AS_ASKED });
   assert.equal(painterFromEnv({ DREAM_ART_PAINTER: 'off' }), null);
+});
+
+// A painter list of the shipped shape, and a place for the pick, as the box has them beside each other.
+const probed = (entry) => ({ ...entry, probed: { date: '2026-12-19', quality: entry.quality, shapes: entry.shapes, calls: [] } });
+const LISTED = {
+  'x/wide': probed({ shapes: { ...AS_ASKED, '21:9': '2:1' }, quality: 'low' }),
+  'x/plain': probed({ shapes: AS_ASKED }),
+  'x/untried': { shapes: AS_ASKED },
+  // Edited after their probe: a dearer quality, and a mapping the probe never asked.
+  'x/dearer': { ...probed({ shapes: AS_ASKED, quality: 'low' }), quality: 'high' },
+  'x/remapped': { ...probed({ shapes: AS_ASKED }), shapes: { ...AS_ASKED, '21:9': '2:1' } },
+};
+function dial(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'painter-dial-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const list = path.join(dir, 'origin-painters.json');
+  fs.writeFileSync(list, JSON.stringify(LISTED, null, 2) + '\n');
+  return { list, pick: path.join(dir, 'origin-painter-pick') };
+}
+
+test('every painter on the shipped list maps all eight of the page\'s shapes, each to one close to it', () => {
+  const list = JSON.parse(fs.readFileSync(PAINTERS, 'utf8'));
+  for (const [slug, entry] of Object.entries(list)) {
+    assert.deepEqual(Object.keys(entry.shapes), ASPECTS, slug);
+    for (const shape of ASPECTS) {
+      const [w, h] = entry.shapes[shape].split(':').map(Number);
+      assert.ok(nearShape(w, h, shape), `${slug} at ${shape}: ${entry.shapes[shape]}`);
+    }
+  }
+  assert.ok(!nearShape(4, 3, '3:2')); // the slack keeps the closest two shapes apart
+});
+
+test('the pick: with no pick file the environment\'s painter, and with one only a probed painter on the list', (t) => {
+  const { list, pick } = dial(t);
+  const painters = JSON.parse(fs.readFileSync(list, 'utf8'));
+  const now = () => painterFor({ DREAM_ART_PAINTER: 'x/env' }, painters, pick);
+  assert.deepEqual(now(), { model: 'x/env', shapes: AS_ASKED });
+  assert.equal(use('x/wide', { list, pick }), `dream pictures are painted with x/wide from the next call (pick written to ${pick})`);
+  assert.deepEqual(now(), { model: 'x/wide', shapes: LISTED['x/wide'].shapes, quality: 'low' });
+  // DREAM_ART_PAINTER=off still turns pictures off, a pick or none.
+  assert.equal(painterFor({ DREAM_ART_PAINTER: 'off' }, painters, pick), null);
+  assert.equal(use('off', { list, pick }), `dream pictures are off from the next call (pick written to ${pick})`);
+  assert.equal(now(), null);
+  // A pick written before its painter left the list, or by hand, or edited since its probe, is no painter.
+  for (const written of ['x/untried', 'x/gone', 'x/dearer', 'x/remapped']) {
+    fs.writeFileSync(pick, written + '\n');
+    assert.equal(now(), null, written);
+  }
+});
+
+test('use refuses a painter that is not on the list with a passed probe, and leaves the pick as it was', (t) => {
+  const { list, pick } = dial(t);
+  use('x/plain', { list, pick });
+  assert.equal(use('x/untried', { list, pick }), 'not used: x/untried is not on the painter list with a passed probe');
+  assert.equal(fs.readFileSync(pick, 'utf8'), 'x/plain\n');
+});
+
+test('the route reads the pick on every call with no restart; the guards hold across a change of pick, and it never clears the fuse', async (t) => {
+  const or = await fakeOpenRouter(t, paints());
+  const { list, pick } = dial(t);
+  const painters = JSON.parse(fs.readFileSync(list, 'utf8'));
+  let now = 0;
+  const guard = createArtGuard(() => now);
+  const port = await origin(t, or.base, { painter: () => painterFor({}, painters, pick), artGuard: guard });
+  await call(port); // no pick yet: the environment's default
+  use('x/wide', { list, pick });
+  now += GAP_MS - 1;
+  assert.deepEqual(await call(port), { status: 429, json: { error: 'art_soon' } }); // the gap holds across the change
+  now += 1;
+  assert.equal((await call(port)).json.model, 'x/wide');
+  const { prompt: _, ...sent } = or.seen[1].body;
+  assert.deepEqual(sent, { model: 'x/wide', aspect_ratio: '2:1', quality: 'low', n: 1, response_format: 'b64_json', provider: PRIVACY }); // its own shape and quality
+  use('off', { list, pick });
+  now += GAP_MS;
+  assert.deepEqual(await call(port), { status: 503, json: { error: 'art_off' } });
+  guard.hold('a test');
+  use('x/plain', { list, pick });
+  assert.deepEqual(await call(port), { status: 503, json: { error: 'art_hold' } }); // the latch outlives the change
+  assert.deepEqual(or.seen.map((s) => s.body.model), [DEFAULT_PAINTER_MODEL, 'x/wide']);
 });
 
 test('a person\'s own key, or a request not in the page\'s shape, is answered without a call, and the next dream is painted at the fewest and the most the page sends', async (t) => {
@@ -282,6 +370,15 @@ test('the runaway guard: one call at a time, a gap, and a fuse that holds until 
   now += 24 * 60 * 60 * 1000;
   assert.deepEqual(guard.take(), { status: 503, tag: 'art_hold' });
   assert.equal(createArtGuard(() => now).take(), null); // a restart
+});
+
+test('a refused picture\'s log line names the guard that refused it', async (t) => {
+  const or = await fakeOpenRouter(t, paints());
+  const port = await origin(t, or.base, { artGuard: createArtGuard(() => 0) });
+  await call(port);
+  assert.deepEqual(await call(port), { status: 429, json: { error: 'art_soon' } });
+  assert.ok(await until(() => logged().length === 2));
+  assert.deepEqual(logged().map((line) => [line.status, line.refused]), [[200, undefined], [429, 'art_soon']]);
 });
 
 test('the calls an hour ago no longer count toward the fuse', () => {

@@ -40,7 +40,8 @@ test('the names it refuses are the ones the page runs unredacted on, read from t
 test('run from the command line, it refuses a localhost origin or no OPENROUTER_API_KEY, and otherwise listens on 127.0.0.1', { timeout: 10000 }, async (t) => {
   const store = fs.mkdtempSync(path.join(os.tmpdir(), 'origin-cli-'));
   t.after(() => fs.rmSync(store, { recursive: true, force: true }));
-  const base = { ORIGIN_PORT: '0', ORIGIN_STORE_DIR: path.join(store, 's') };
+  const pick = path.join(store, 'origin-painter-pick'); // never the checkout's own
+  const base = { ORIGIN_PORT: '0', ORIGIN_STORE_DIR: path.join(store, 's'), ORIGIN_PAINTER_PICK: pick };
   const env = { ...base, OPENROUTER_API_KEY: 'k' };
   const refused = spawn(process.execPath, [SERVER], { env: { ...env, ORIGIN_URL: 'https://localhost:8443' } });
   const [code] = await once(refused, 'exit');
@@ -67,6 +68,10 @@ test('run from the command line, it refuses a localhost origin or no OPENROUTER_
   // With no DREAM_ART_PAINTER, the environment's default painter is on; DREAM_ART_PAINTER=off turns it off.
   const [port, painter] = await start({});
   assert.deepEqual([painter, JSON.parse((await request(port, { path: '/api/config' })).text).da], ['google/gemini-3.1-flash-image', 1]);
+  // A pick of off reaches the running origin with no restart.
+  fs.writeFileSync(pick, 'off\n');
+  assert.equal(JSON.parse((await request(port, { path: '/api/config' })).text).da, 0);
+  fs.rmSync(pick); // so the next off comes from DREAM_ART_PAINTER alone
   const [offPort, offPainter] = await start({ DREAM_ART_PAINTER: 'off' });
   assert.deepEqual([offPainter, JSON.parse((await request(offPort, { path: '/api/config' })).text).da], ['off', 0]);
 });

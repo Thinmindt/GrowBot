@@ -6,15 +6,18 @@
  * reads back a data URL. The prompt is built here from the dream's sentences and scene words, which
  * go to OpenRouter and the provider it routes to, never to the log. A runaway guard sits in front of
  * every call: one at a time, a gap between calls, and an hourly fuse that holds pictures off until
- * the server restarts. See bench/README.md, "Dream pictures".
+ * the server restarts. The painter is the operator's pick from the painter list, or with no pick the
+ * one DREAM_ART_PAINTER names. See bench/README.md, "Dream pictures" and "The painter dial".
  */
 
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { PRIVACY } from './origin-brain.mjs';
 
 export const DEFAULT_PAINTER_MODEL = 'google/gemini-3.1-flash-image';
 
-// The page's shapes (app/v3/dream-stage.js, DREAM_ART_ASPECTS), which the Images API takes as they
-// are, and the most sentences and scene words it sends. A test reads all three from the page.
+// The page's shapes (app/v3/dream-stage.js, DREAM_ART_ASPECTS), and the most sentences and scene
+// words it sends. A test reads all three from the page.
 export const ASPECTS = ['21:9', '16:9', '3:2', '4:3', '1:1', '3:4', '2:3', '9:16'];
 export const MAX_PANELS = 6;
 export const MAX_SCENE = 4;
@@ -34,11 +37,50 @@ export const FUSE_PER_HOUR = 10;
 const HOUR = 60 * 60 * 1000;
 export const PAINT_MS = 25 * 1000; // the page gives up at 30 s
 
-// The painter for this call: unset is the default model, `off` is no pictures, anything else names
-// another OpenRouter image model. Read on every call, so the route and the config's `da` agree.
+// The painter list, and the operator's pick from it, written by bench/origin-use.mjs.
+export const PAINTERS = fileURLToPath(new URL('./origin-painters.json', import.meta.url));
+export const PICK = fileURLToPath(new URL('./origin-painter-pick', import.meta.url));
+
+// Each page shape sent as the Images API's own aspect_ratio, as every painter takes it today.
+export const AS_ASKED = Object.fromEntries(ASPECTS.map((a) => [a, a]));
+
+// How far a picture's width over height may sit from the shape asked for, as a fraction of it.
+const SHAPE_SLACK = 0.1;
+export function nearShape(width, height, shape) {
+  const [w, h] = shape.split(':').map(Number);
+  return Math.abs((width / height) / (w / h) - 1) <= SHAPE_SLACK;
+}
+
+// A painter: the model, its aspect_ratio for each page shape, and its quality where it has one.
+// Unset is the default model, `off` is no pictures, anything else names another OpenRouter image
+// model, asked at the page's shapes as they are.
 export function painterFromEnv(env) {
   const named = env.DREAM_ART_PAINTER || DEFAULT_PAINTER_MODEL;
-  return named === 'off' ? null : { model: named };
+  return named === 'off' ? null : { model: named, shapes: AS_ASKED };
+}
+
+// A painter on the list with a passed probe, run at the quality and shapes the entry has now: an entry
+// edited since its probe needs a new one. Anything else is none.
+export function probedPainter(list, slug) {
+  const entry = list[slug];
+  const probe = entry?.probed;
+  const same = probe && probe.quality === entry.quality && JSON.stringify(probe.shapes) === JSON.stringify(entry.shapes);
+  return same ? { model: slug, shapes: entry.shapes, quality: entry.quality } : null;
+}
+
+// The painter for this call, read on every call so a pick needs no restart and the route and the
+// config's `da` agree. DREAM_ART_PAINTER=off is none, whatever the pick. Otherwise, with no pick
+// file, the environment's; with one, the pick if it is a probed painter, and `off` or any other pick
+// is none.
+export function painterFor(env, list, pickFile) {
+  if (env.DREAM_ART_PAINTER === 'off') return null;
+  let pick;
+  try {
+    pick = fs.readFileSync(pickFile, 'utf8').trim();
+  } catch {
+    return painterFromEnv(env);
+  }
+  return probedPainter(list, pick);
 }
 
 // Counts calls sent, not pictures delivered: a call the phone gave up on can still be billed.
@@ -92,10 +134,11 @@ export function promptFor({ panels, scene }) {
   return `A soft, dreamlike painting of one wide scene, read left to right, one part per sentence: ${parts}${setting} No words or letters.`;
 }
 
-// The Images API request: the bytes inline, never a stored copy behind a link, and the same
-// no-training, zero-retention routing as the brain.
-export function imagesBody(model, prompt, aspect) {
-  return { model, prompt, aspect_ratio: aspect, n: 1, response_format: 'b64_json', provider: PRIVACY };
+// The Images API request: the painter's own shape and quality, the bytes inline, never a stored copy
+// behind a link, and the same no-training, zero-retention routing as the brain. A painter with no
+// quality sends none (JSON drops the undefined).
+export function imagesBody(painter, prompt, aspect) {
+  return { model: painter.model, prompt, aspect_ratio: painter.shapes[aspect], quality: painter.quality, n: 1, response_format: 'b64_json', provider: PRIVACY };
 }
 
 // Where the picture is read in the Images API's answer, and its cost when there is one. It throws on
@@ -107,11 +150,11 @@ export function readPicture(answer) {
   return { mime: item.media_type, b64: item.b64_json, cost: answer.usage?.cost };
 }
 
-export function requestPicture({ base, key, model, prompt, aspect, signal }) {
+export function requestPicture({ base, key, painter, prompt, aspect, signal }) {
   return fetch(base + '/images', {
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key },
-    body: JSON.stringify(imagesBody(model, prompt, aspect)),
+    body: JSON.stringify(imagesBody(painter, prompt, aspect)),
     signal,
   });
 }
@@ -121,9 +164,10 @@ function answer(res, status, body) {
   res.end(JSON.stringify(body));
 }
 
-// Handles one POST /api/dream-art. Every error is a bare tag the page records as it is; OpenRouter's
-// wording never reaches it, since it can echo the prompt. `note` collects the log line's additions:
-// the model, the shape, the number of sentences, OpenRouter's status and the cost, never a word.
+// Handles one POST /api/dream-art. Every error but one is a bare tag the page records as it is: a body
+// that is not JSON throws here and gets the server's generic 500. OpenRouter's wording never reaches
+// the page, since it can echo the prompt. `note` collects the log line's additions: the model, the
+// shape, the number of sentences, the guard's refusal, OpenRouter's status and the cost, never a word.
 export async function dreamArt(res, raw, headers, { painter, guard, base, key, note }) {
   if (headers['x-openrouter-key'] !== undefined) return answer(res, 501, { error: 'no_own_key' });
   const ask = JSON.parse(raw);
@@ -132,14 +176,17 @@ export async function dreamArt(res, raw, headers, { painter, guard, base, key, n
   if (!chosen) return answer(res, 503, { error: 'art_off' });
   Object.assign(note, { art: chosen.model, aspect: ask.aspectRatio, panels: ask.script.panels.length });
   const refused = guard.take();
-  if (refused) return answer(res, refused.status, { error: refused.tag });
+  if (refused) {
+    note.refused = refused.tag; // both art_busy and art_soon are a 429
+    return answer(res, refused.status, { error: refused.tag });
+  }
 
   // Dropped when the phone gives up, and at 25 s whatever happens.
   const ctl = new AbortController();
   res.on('close', () => ctl.abort());
   const timer = setTimeout(() => ctl.abort(), PAINT_MS);
   try {
-    const up = await requestPicture({ base, key, model: chosen.model, prompt: promptFor(ask.script), aspect: ask.aspectRatio, signal: ctl.signal });
+    const up = await requestPicture({ base, key, painter: chosen, prompt: promptFor(ask.script), aspect: ask.aspectRatio, signal: ctl.signal });
     note.up = up.status;
     if (up.status === 402) guard.hold('OpenRouter says the credits are gone');
     const picture = readPicture(await up.json()); // an answer with no picture ends as a miss with the rest

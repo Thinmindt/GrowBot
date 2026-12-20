@@ -11,7 +11,8 @@
  * computer.
  *
  * An error answers `{"error":"<tag>"}` with a tag from TAGS and a status the page handles as
- * intended (errorFor, below); OpenRouter's own wording never reaches the page.
+ * intended (errorFor, below), except the ear's refusals, which are the tag as plain text (see isEar).
+ * OpenRouter's own wording never reaches the page.
  */
 
 import { Readable } from 'node:stream';
@@ -86,6 +87,7 @@ export async function callBrain(res, raw, { stream, map, base, key, note }) {
   } catch {
     return answer(res, 500, 'brain_setup');
   }
+  if (!Array.isArray(body?.messages)) return answer(res, 500, 'brain_setup'); // isEar reads the list
   const ear = isEar(body);
   const provider = body.provider ?? {};
   if (!Object.hasOwn(map, body.model) || !key || typeof provider !== 'object' || Array.isArray(provider)) {
