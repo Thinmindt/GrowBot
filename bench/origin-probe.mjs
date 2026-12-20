@@ -95,12 +95,29 @@ export function pictureSize(b) {
 
 // The provider OpenRouter's activity record names for a call. The record can lag the call, so it is
 // asked for five times at most, 2 s apart.
-async function servedBy(base, key, id, wait) {
+async function servedBy(base, key, id, wait, limit) {
   for (let tries = 1; ; tries++) {
-    const res = await fetch(`${base}/generation?id=${encodeURIComponent(id)}`, { headers: { authorization: 'Bearer ' + key } });
-    if (res.ok) return (await res.json()).data.provider_name;
-    if (tries === 5) return `no record (OpenRouter answered ${res.status})`;
+    let why;
+    try {
+      const res = await fetch(`${base}/generation?id=${encodeURIComponent(id)}`, { headers: { authorization: 'Bearer ' + key }, signal: AbortSignal.timeout(limit) });
+      if (res.ok) return (await res.json()).data.provider_name;
+      why = `OpenRouter answered ${res.status}`;
+    } catch {
+      why = 'no answer';
+    }
+    if (tries === 5) return `no record (${why})`;
     await wait(2000);
+  }
+}
+
+// OpenRouter's public zero-retention list, or null when it cannot be read.
+async function zeroRetention(base, limit) {
+  try {
+    const res = await fetch(base + '/endpoints/zdr', { signal: AbortSignal.timeout(limit) });
+    const { data } = await res.json();
+    return res.ok && Array.isArray(data) ? data : null;
+  } catch {
+    return null;
   }
 }
 
@@ -109,7 +126,9 @@ async function servedBy(base, key, id, wait) {
 export async function probePainter(slug, { base, key, list, limit = PROBE_MS, wait = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
   const entry = JSON.parse(fs.readFileSync(list, 'utf8'))[slug] ?? { hand: true, shapes: AS_ASKED };
   const painter = { model: slug, shapes: entry.shapes, quality: entry.quality };
-  const zdr = (await (await fetch(base + '/endpoints/zdr')).json()).data;
+  // Read first: with no list to check against, no picture is bought.
+  const zdr = await zeroRetention(base, limit);
+  if (!zdr) return "not added: OpenRouter's zero-retention list could not be read";
   const calls = [];
   for (const shape of PROBE_SHAPES) {
     const started = Date.now();
@@ -131,7 +150,7 @@ export async function probePainter(slug, { base, key, list, limit = PROBE_MS, wa
     if (!size) return `not added: the answer at ${shape} is not a PNG, JPEG or WebP picture`;
     if (!nearShape(size.width, size.height, shape)) return `not added: asked for ${shape}, the picture is ${size.width}x${size.height}`;
     const generation = res.headers.get('x-generation-id');
-    const provider = await servedBy(base, key, generation, wait);
+    const provider = await servedBy(base, key, generation, wait, limit);
     if (!zdr.some((e) => e.model_id === slug && e.provider_name === provider)) {
       return `refused: OpenRouter's record of the call at ${shape} (${generation}) shows ${provider}, not a zero-retention provider of ${slug}`;
     }
@@ -140,7 +159,8 @@ export async function probePainter(slug, { base, key, list, limit = PROBE_MS, wa
 
   // Read again: another probe may have written the list while this one waited on OpenRouter.
   const now = JSON.parse(fs.readFileSync(list, 'utf8'));
-  now[slug] = { ...entry, probed: { date: new Date().toISOString().slice(0, 10), quality: entry.quality, calls } };
+  // The quality and shapes asked go in the record: an entry edited after it is not picked (probedPainter).
+  now[slug] = { ...entry, probed: { date: new Date().toISOString().slice(0, 10), quality: entry.quality, shapes: entry.shapes, calls } };
   fs.writeFileSync(list, JSON.stringify(now, null, 2) + '\n');
   return `added ${slug}: ${calls.map((c) => `${c.shape} ${c.width}x${c.height} in ${(c.ms / 1000).toFixed(1)} s from ${c.provider}`).join(', ')}`;
 }

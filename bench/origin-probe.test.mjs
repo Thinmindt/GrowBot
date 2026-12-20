@@ -5,7 +5,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { probe, probePainter, pictureSize, PROBE_SHAPES } from './origin-probe.mjs';
+import { probe, probePainter, pictureSize } from './origin-probe.mjs';
 import { AS_ASKED } from './origin-dream-art.mjs';
 import { PRIVACY } from './origin-brain.mjs';
 
@@ -121,8 +121,9 @@ const ZDR = [
 
 // A stand-in for OpenRouter's Images API, its activity records and its zero-retention list. `images`
 // answers each picture call; `served` names the provider each record shows; the first `late` record
-// reads are 404, as a record not written yet; with `hang`, picture calls are never answered.
-async function painterRig(t, { images = byShape, served = () => 'Google', late = 0, hang = false } = {}) {
+// reads are 404, as a record not written yet; with `hang`, picture calls are never answered; with
+// `drop`, record reads are cut off; with `zdrDown`, the zero-retention list answers 500.
+async function painterRig(t, { images = byShape, served = () => 'Google', late = 0, hang = false, drop = false, zdrDown = false } = {}) {
   const seen = [];
   let reads = 0;
   const or = http.createServer(async (req, res) => {
@@ -133,8 +134,9 @@ async function painterRig(t, { images = byShape, served = () => 'Google', late =
       res.writeHead(status, { 'content-type': 'application/json', ...headers });
       res.end(JSON.stringify(body));
     };
-    if (req.url === '/api/v1/endpoints/zdr') return json(200, { data: ZDR });
+    if (req.url === '/api/v1/endpoints/zdr') return zdrDown ? json(500, { error: { message: 'down' } }) : json(200, { data: ZDR });
     if (req.url.startsWith('/api/v1/generation?')) {
+      if (drop) return req.socket.destroy();
       const id = new URL(req.url, 'http://or').searchParams.get('id');
       return reads++ < late ? json(404, { error: { message: 'not found' } }) : json(200, { data: { id, provider_name: served(id) } });
     }
@@ -163,7 +165,6 @@ test('a painter that passes both calls gets its probe on its own entry: shape, t
   const { run, seen, pictures, read } = await painterRig(t);
   assert.match(await run('x/listed'), /^added x\/listed: 21:9 1584x672 in \d+\.\d s from Google, 9:16 768x1376 in \d+\.\d s from Google$/);
   // Asked as the route asks, at the page's widest and tallest shapes, in the entry's own shape and quality.
-  assert.deepEqual(PROBE_SHAPES, ['21:9', '9:16']);
   const [wide, tall] = pictures();
   for (const s of [wide, tall]) assert.deepEqual([s.method, s.auth], ['POST', 'Bearer test-key']);
   const { prompt, ...rest } = wide.body;
@@ -182,6 +183,7 @@ test('a painter that passes both calls gets its probe on its own entry: shape, t
   assert.deepEqual(probed, {
     date: probed.date,
     quality: 'low',
+    shapes: PAINTERS['x/listed'].shapes,
     calls: [
       { shape: '21:9', ms: ms[0], bytes: bytes(1584, 672), type: 'png', width: 1584, height: 672, cost: 0.0336, generation: 'gen-1', provider: 'Google' },
       { shape: '9:16', ms: ms[1], bytes: bytes(768, 1376), type: 'png', width: 768, height: 1376, cost: 0.0336, generation: 'gen-2', provider: 'Google' },
@@ -231,6 +233,7 @@ test('a call whose activity record does not show a zero-retention provider of th
     ['x/listed', { served: (id) => (id === 'gen-2' ? 'Somebody Else' : 'Google') }, /^refused: .* at 9:16 \(gen-2\) shows Somebody Else/],
     ['x/other', {}, /^refused: .* shows Google, not a zero-retention provider of x\/other$/], // on the list, with another provider
     ['x/listed', { late: 5 }, /^refused: .* shows no record \(OpenRouter answered 404\), not/],
+    ['x/listed', { drop: true }, /^refused: .* shows no record \(no answer\), not/],
   ]) {
     const { run, read, text } = await painterRig(t, more);
     assert.match(await run(slug), said);
@@ -240,6 +243,12 @@ test('a call whose activity record does not show a zero-retention provider of th
   assert.match(await run('x/listed'), /^added x\/listed/);
   assert.deepEqual(waits, [2000, 2000, 2000, 2000]);
   assert.equal(seen.filter((s) => s.path.startsWith('/api/v1/generation')).length, 6);
+});
+
+test('a zero-retention list that cannot be read adds nothing, and no picture is bought', async (t) => {
+  const { run, pictures, read, text } = await painterRig(t, { zdrDown: true });
+  assert.equal(await run('x/listed'), "not added: OpenRouter's zero-retention list could not be read");
+  assert.deepEqual([pictures().length, read()], [0, text]);
 });
 
 test('two painters probed at once both keep their probe on the list', async (t) => {
