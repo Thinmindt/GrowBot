@@ -207,11 +207,14 @@ test('the environment names the painter: the default, another model, or off', ()
 });
 
 // A painter list of the shipped shape, and a place for the pick, as the box has them beside each other.
-const PROBED = { date: '2026-12-19', calls: [] };
+const probed = (entry) => ({ ...entry, probed: { date: '2026-12-19', quality: entry.quality, shapes: entry.shapes, calls: [] } });
 const LISTED = {
-  'x/wide': { shapes: { ...AS_ASKED, '21:9': '2:1' }, quality: 'low', probed: PROBED },
-  'x/plain': { shapes: AS_ASKED, probed: PROBED },
+  'x/wide': probed({ shapes: { ...AS_ASKED, '21:9': '2:1' }, quality: 'low' }),
+  'x/plain': probed({ shapes: AS_ASKED }),
   'x/untried': { shapes: AS_ASKED },
+  // Edited after their probe: a dearer quality, and a mapping the probe never asked.
+  'x/dearer': { ...probed({ shapes: AS_ASKED, quality: 'low' }), quality: 'high' },
+  'x/remapped': { ...probed({ shapes: AS_ASKED }), shapes: { ...AS_ASKED, '21:9': '2:1' } },
 };
 function dial(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'painter-dial-'));
@@ -239,12 +242,14 @@ test('the pick: with no pick file the environment\'s painter, and with one only 
   const painters = JSON.parse(fs.readFileSync(list, 'utf8'));
   const now = () => painterFor({ DREAM_ART_PAINTER: 'x/env' }, painters, pick);
   assert.deepEqual(now(), { model: 'x/env', shapes: AS_ASKED });
-  assert.equal(use('x/wide', { list, pick }), 'dream pictures are painted with x/wide from the next call');
+  assert.equal(use('x/wide', { list, pick }), `dream pictures are painted with x/wide from the next call (pick written to ${pick})`);
   assert.deepEqual(now(), { model: 'x/wide', shapes: LISTED['x/wide'].shapes, quality: 'low' });
-  assert.equal(use('off', { list, pick }), 'dream pictures are off from the next call');
+  // DREAM_ART_PAINTER=off still turns pictures off, a pick or none.
+  assert.equal(painterFor({ DREAM_ART_PAINTER: 'off' }, painters, pick), null);
+  assert.equal(use('off', { list, pick }), `dream pictures are off from the next call (pick written to ${pick})`);
   assert.equal(now(), null);
-  // A pick written before its painter left the list, or by hand, is no painter.
-  for (const written of ['x/untried', 'x/gone']) {
+  // A pick written before its painter left the list, or by hand, or edited since its probe, is no painter.
+  for (const written of ['x/untried', 'x/gone', 'x/dearer', 'x/remapped']) {
     fs.writeFileSync(pick, written + '\n');
     assert.equal(now(), null, written);
   }
@@ -253,7 +258,7 @@ test('the pick: with no pick file the environment\'s painter, and with one only 
 test('use refuses a painter that is not on the list with a passed probe, and leaves the pick as it was', (t) => {
   const { list, pick } = dial(t);
   use('x/plain', { list, pick });
-  for (const painter of ['x/untried', 'x/gone']) {
+  for (const painter of ['x/untried', 'x/gone', 'x/dearer', 'x/remapped']) {
     assert.equal(use(painter, { list, pick }), `not used: ${painter} is not on the painter list with a passed probe`);
   }
   assert.equal(fs.readFileSync(pick, 'utf8'), 'x/plain\n');

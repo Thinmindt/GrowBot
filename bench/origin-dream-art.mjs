@@ -59,18 +59,28 @@ export function painterFromEnv(env) {
   return named === 'off' ? null : { model: named, shapes: AS_ASKED };
 }
 
+// A painter on the list with a passed probe, run at the quality and shapes the entry has now: an entry
+// edited since its probe needs a new one. Anything else is none.
+export function probedPainter(list, slug) {
+  const entry = list[slug];
+  const probe = entry?.probed;
+  const same = probe && probe.quality === entry.quality && JSON.stringify(probe.shapes) === JSON.stringify(entry.shapes);
+  return same ? { model: slug, shapes: entry.shapes, quality: entry.quality } : null;
+}
+
 // The painter for this call, read on every call so a pick needs no restart and the route and the
-// config's `da` agree. With no pick file, the environment's. With one, the pick, if the list has it
-// with a passed probe; anything else (`off`, a slug taken off the list, one never probed) is none.
+// config's `da` agree. DREAM_ART_PAINTER=off is none, whatever the pick. Otherwise, with no pick
+// file, the environment's; with one, the pick if it is a probed painter, and `off` or any other pick
+// is none.
 export function painterFor(env, list, pickFile) {
+  if (env.DREAM_ART_PAINTER === 'off') return null;
   let pick;
   try {
     pick = fs.readFileSync(pickFile, 'utf8').trim();
   } catch {
     return painterFromEnv(env);
   }
-  const entry = list[pick];
-  return entry?.probed ? { model: pick, shapes: entry.shapes, quality: entry.quality } : null;
+  return probedPainter(list, pick);
 }
 
 // Counts calls sent, not pictures delivered: a call the phone gave up on can still be billed.
