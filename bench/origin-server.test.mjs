@@ -191,6 +191,18 @@ test('the settings screen has a dream painter row under the brain dial that open
   painterTap('x/p', false);
   await settled();
   assert.ok(!painterRow(win.orCfg.painter).includes("couldn't save that")); // the next pick that goes through clears it
+  // Two quick taps whose answers come back out of order: only the last tap's answer is drawn, a late success or a late refusal.
+  for (const late of [{ ok: true, json: async () => ({ source: 'picked', slug: 'x/q', choices }) }, { ok: false, status: 400 }]) {
+    let answerFirst;
+    answer = new Promise((r) => (answerFirst = r));
+    painterTap('x/q', false);
+    answer = { ok: true, json: async () => ({ source: 'picked', slug: 'x/p', choices }) };
+    painterTap('x/p', false);
+    await settled();
+    answerFirst(late);
+    await settled();
+    assert.deepEqual([win.orCfg.painter.slug, W.note], ['x/p', ''], String(late.ok));
+  }
   // An origin from before the picker (no `choices`), as between a deploy's fast-forward and its restart: the row, nothing to pick.
   assert.ok(painterRow({ source: 'picked', slug: 'x/p' }).includes('<small>x/p, picked<br>'));
   assert.deepEqual(buttons(painterRow({ source: 'picked', slug: 'x/p' })), []);
