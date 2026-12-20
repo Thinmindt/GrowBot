@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import fs from 'node:fs';
 import { once } from 'node:events';
+import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import path from 'node:path';
@@ -107,6 +108,11 @@ test('the capture asks as the route asks and records what the pin reads, with th
   // An answer the route could not use fails the pin: no picture, or not a 200.
   assert.throws(() => assertRouteReads({ ...record, answer: { data: [{ url: 'https://example.com/p.png' }] } }), /no picture/);
   assert.throws(() => assertRouteReads({ ...record, status: 402 }));
+});
+
+test('the capture, run with pictures off, says so and makes no call', () => {
+  const run = spawnSync(process.execPath, [fileURLToPath(new URL('./openrouter-image-capture.mjs', import.meta.url))], { env: { DREAM_ART_PAINTER: 'off' }, encoding: 'utf8' });
+  assert.deepEqual([run.status, run.stdout, run.stderr], [0, 'nothing recorded: DREAM_ART_PAINTER is off; unset it, or name a model, to record one picture\n', '']);
 });
 
 test('the capture keeps an answer it cannot cut as it came: a link in place of the bytes, an error, or a page that is not JSON', async (t) => {
