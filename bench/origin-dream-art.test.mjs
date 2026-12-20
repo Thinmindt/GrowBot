@@ -135,10 +135,10 @@ test('the capture keeps an answer it cannot cut as it came: a link in place of t
 });
 
 const ASK = { part: 'image', panorama: true, aspectRatio: '21:9', script: { panels: [{ narration: 'I floated over a sea of milk.' }, { narration: 'A lamp waited on the shore.' }], scene: ['sea', 'lamp'] } };
-const always = () => painterFromEnv({});
+const always = () => ({ painter: painterFromEnv({}) });
 
 async function origin(t, base, more = {}) {
-  const server = createOriginServer({ originUrl: ORIGIN, appDir: '.', thirdPartyDir: '.', store: {}, brainMap: {}, brainBase: base, brainKey: 'test-key', painter: always, ...more });
+  const server = createOriginServer({ originUrl: ORIGIN, appDir: '.', thirdPartyDir: '.', store: {}, brainMap: {}, brainBase: base, brainKey: 'test-key', choosePainter: always, ...more });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   t.after(() => {
     server.closeAllConnections();
@@ -187,7 +187,7 @@ test('the route and the config get the painter from one function, asked on every
   const or = await fakeOpenRouter(t, paints());
   let pick = { model: 'a/painter-one', shapes: AS_ASKED };
   let now = 0;
-  const port = await origin(t, or.base, { painter: () => pick, artGuard: createArtGuard(() => now) });
+  const port = await origin(t, or.base, { choosePainter: () => ({ painter: pick }), artGuard: createArtGuard(() => now) });
   assert.equal((await call(port, { method: 'GET', path: '/api/config' })).json.da, 1);
   await call(port);
   pick = { model: 'b/painter-two', shapes: AS_ASKED };
@@ -238,23 +238,25 @@ test('every painter on the shipped list maps all eight of the page\'s shapes, ea
   assert.ok(!nearShape(4, 3, '3:2')); // the slack keeps the closest two shapes apart
 });
 
-test('the pick: with no pick file the environment\'s painter, and with one only a probed painter on the list', (t) => {
+test('the pick and its source: with no pick file the environment\'s painter if it is on the list, and with one only a probed painter on the list', (t) => {
   const { list, pick } = dial(t);
   const painters = JSON.parse(fs.readFileSync(list, 'utf8'));
-  const now = () => painterFor({ DREAM_ART_PAINTER: 'x/env' }, painters, pick);
-  assert.deepEqual(now(), { model: 'x/env', shapes: AS_ASKED });
+  const now = (env = { DREAM_ART_PAINTER: 'x/untried' }) => painterFor(env, painters, pick);
+  // No pick file: the environment's painter is the default when it is on the list, probed or not, and none when it is not.
+  assert.deepEqual(now(), { source: 'default', slug: 'x/untried', painter: { model: 'x/untried', shapes: AS_ASKED } });
+  assert.deepEqual(now({ DREAM_ART_PAINTER: 'x/env' }), { source: 'none', cause: 'not_listed', slug: 'x/env' });
   assert.equal(use('x/wide', { list, pick }), `dream pictures are painted with x/wide from the next call (pick written to ${pick})`);
-  assert.deepEqual(now(), { model: 'x/wide', shapes: LISTED['x/wide'].shapes, quality: 'low' });
+  assert.deepEqual(now(), { source: 'picked', slug: 'x/wide', painter: { model: 'x/wide', shapes: LISTED['x/wide'].shapes, quality: 'low' } });
   use('x/trial', { list, pick });
-  assert.deepEqual(now(), { model: 'x/trial', shapes: AS_ASKED, quality: undefined, trial: true });
-  // DREAM_ART_PAINTER=off still turns pictures off, a pick or none.
-  assert.equal(painterFor({ DREAM_ART_PAINTER: 'off' }, painters, pick), null);
+  assert.deepEqual(now().painter, { model: 'x/trial', shapes: AS_ASKED, quality: undefined, trial: true });
+  // DREAM_ART_PAINTER=off still turns pictures off, whatever the pick.
+  assert.deepEqual(now({ DREAM_ART_PAINTER: 'off' }), { source: 'none', cause: 'env_off' });
   assert.equal(use('off', { list, pick }), `dream pictures are off from the next call (pick written to ${pick})`);
-  assert.equal(now(), null);
+  assert.deepEqual(now(), { source: 'none', cause: 'pick_off' });
   // A pick written before its painter left the list, or by hand, or edited since its probe, is no painter.
   for (const written of ['x/untried', 'x/gone', 'x/dearer', 'x/remapped', 'x/marked']) {
     fs.writeFileSync(pick, written + '\n');
-    assert.equal(now(), null, written);
+    assert.deepEqual(now(), { source: 'none', cause: 'not_probed', slug: written }, written);
   }
 });
 
@@ -271,7 +273,7 @@ test('the route reads the pick on every call with no restart; the guards hold ac
   const painters = JSON.parse(fs.readFileSync(list, 'utf8'));
   let now = 0;
   const guard = createArtGuard(() => now);
-  const port = await origin(t, or.base, { painter: () => painterFor({}, painters, pick), artGuard: guard });
+  const port = await origin(t, or.base, { choosePainter: () => painterFor({}, { ...painters, [DEFAULT_PAINTER_MODEL]: {} }, pick), artGuard: guard });
   await call(port); // no pick yet: the environment's default
   use('x/wide', { list, pick });
   now += GAP_MS - 1;
