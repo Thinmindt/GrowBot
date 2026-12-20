@@ -828,7 +828,9 @@ after 10 minutes with no call:
   `~/whisper.cpp/build-cuda/bin/whisper-server -m ~/whisper.cpp/models/ggml-large-v3-turbo.bin --vad -vm ~/whisper.cpp/models/ggml-silero-v6.2.0.bin --host 127.0.0.1 --port 8179 -t 8 -fa`.
   whisper opens its port once the model is loaded, and the unit counts as started only when the port
   answers, so the first call waits in the proxy instead of failing. That first call after a stop is a
-  cold call: COLD_TIMES. A kill of any kind starts whisper again (`Restart=always`); the proxy's
+  cold call: an 11 s clip through the origin took 2.6 s with the card free and 5.8 s with a GPU run
+  filling it (2026-12-20), against the page's 8 s. Each heard line starts the 10 minutes again. A kill of
+  any kind starts whisper again (`Restart=always`); the proxy's
   `Restart=on-failure` lets its idle exit stand.
 
 **The GPU hold.** While whisper is up, the seats' GPU runs give way to it. Whisper's unit sets
@@ -850,7 +852,8 @@ and anything that can make the origin hear, any device on the tailnet, can take 
   (growbot-40) is its pin: run it again when NanoClaw changes the hold.
 
 Each start, stop, restart and hold line is in the journal:
-`journalctl --user -u growbot-whisper.socket -u growbot-whisper-proxy -u growbot-whisper`.
+`journalctl --user -u growbot-whisper.socket -u growbot-whisper-proxy -u growbot-whisper`. whisper's own
+lines reach it late, in blocks; each hearing call is in the origin's journal as it happens.
 
 To install, as the bench's user, with no whisper started by hand (`ss -ltn 'sport = :8178'` lists
 nothing):
