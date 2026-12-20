@@ -17,8 +17,9 @@
  *   with OPENROUTER_API_KEY in the environment. Optional: ORIGIN_APP_DIR (default app/),
  *   ORIGIN_THIRD_PARTY_DIR (default bench/third-party), ORIGIN_BRAIN_MAP (default bench/origin-brain-map.json),
  *   DREAM_ART_PAINTER (an OpenRouter image model, default google/gemini-3.1-flash-image, or off), the
- *   painter when there is no pick from the painter list (bench/origin-use.mjs), and off whatever the pick,
- *   ORIGIN_PAINTER_PICK (default bench/origin-painter-pick).
+ *   painter when there is no pick from the painter list (bench/origin-use.mjs), and off whatever the pick.
+ *   The tests set ORIGIN_PAINTER_PICK to keep their pick apart from the checkout's; on the box it stays
+ *   unset, since bench/origin-use.mjs writes only bench/origin-painter-pick.
  */
 
 import http from 'node:http';

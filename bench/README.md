@@ -262,8 +262,7 @@ unset k
 
 Optional: `ORIGIN_APP_DIR` (default `app/`), `ORIGIN_THIRD_PARTY_DIR` (default `bench/third-party/`,
 git-ignored), `ORIGIN_BRAIN_MAP` (default [origin-brain-map.json](origin-brain-map.json), the brain's
-list of slugs, below), `DREAM_ART_PAINTER` (the dream painter when none is picked, below),
-`ORIGIN_PAINTER_PICK` (default `bench/origin-painter-pick`, where the pick is kept). Then, on the
+list of slugs, below), `DREAM_ART_PAINTER` (the dream painter when none is picked, below). Then, on the
 computer that runs Tailscale, next to the bench's mapping on 443:
 
 ```bash
@@ -585,7 +584,7 @@ picture.
 | a picture | 200 `{dataUrl: "data:image/png;base64,...", model, usage: {cost}}`, or JPEG or WebP as OpenRouter sent it |
 | a person's own OpenRouter key (`x-openrouter-key`, with `imageModel`) | 501 `no_own_key`; the key is not read |
 | JSON not in the page's shape | 400 `bad_request` |
-| pictures off: the pick is `off`, or is not on the painter list with a passed probe; or no pick and `DREAM_ART_PAINTER=off` | 503 `art_off` |
+| pictures off: `DREAM_ART_PAINTER=off`, or the pick is `off`, is not on the painter list with a passed probe, or its entry changed since its probe | 503 `art_off` |
 | the guard | 429 `art_busy`, 429 `art_soon`, 503 `art_hold` |
 | OpenRouter fails, refuses, answers with a link, or takes over 25 s (the page gives up at 30) | 502 `art_down` |
 | a body that is not JSON (the page always sends JSON) | the server's generic 500 `{ok: false, error: "failed"}` |
@@ -681,10 +680,10 @@ rm bench/origin-painter-pick                                   # back to DREAM_A
 `use` refuses a painter that is not on the list with a passed probe, or whose entry's quality or shapes
 were changed after it; such a change needs a new probe. A pick file that names one anyway (by hand, or a
 painter later taken off the list) is answered 503 `art_off`. `use` prints the file it wrote, so a pick
-made in another checkout, such as the probe's worktree, shows; the origin reads its own checkout's pick
-unless `ORIGIN_PAINTER_PICK` names another. `DREAM_ART_PAINTER=off` still turns pictures off whatever the pick. The origin's log line for
-each picture names the painter in `art`, and the page's record of its last picture keeps the `model`
-the origin answered with (`app/v3/dream-stage.js:1609`).
+made in another checkout, such as the probe's worktree, shows; the origin reads its own checkout's
+pick. `DREAM_ART_PAINTER=off` still turns pictures off whatever the pick. The origin's log line for
+each picture names the painter in `art`. The page keeps the `model` the origin answered with in its
+record of the last picture (`app/v3/dream-stage.js:1609`), in memory; it is not shown on screen.
 
 **What a pick costs the phone.** A painter that passes the probe can still fail dreams: the probe's
 prompt is neutral, painters filter content differently, and a slow one's speed varies. Three dreams in a
