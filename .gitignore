@@ -41,3 +41,5 @@ my-walk-qr.svg
 # PPO checkpoints, if train/ppo.py is pointed at a folder outside runs/
 checkpoint.zip
 model.zip
+# The creature origin's painter pick, written on the box by bench/origin-use.mjs
+bench/origin-painter-pick

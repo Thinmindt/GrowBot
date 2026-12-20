@@ -26,11 +26,11 @@ const ASPECT = '21:9';
 
 // The answer as it came, but for the bytes, or its first 500 characters when it is not JSON; the
 // contract test is what refuses one the route cannot use.
-export async function captureImage(base, key, model) {
+export async function captureImage(base, key, painter) {
   const started = Date.now();
-  const res = await requestPicture({ base, key, model, prompt: promptFor(DREAM), aspect: ASPECT });
+  const res = await requestPicture({ base, key, painter, prompt: promptFor(DREAM), aspect: ASPECT });
   const text = await res.text();
-  const record = { date: new Date().toISOString().slice(0, 10), model, aspect: ASPECT, status: res.status, ms: Date.now() - started, provider: res.headers.get('x-provider-name'), generation: res.headers.get('x-generation-id') };
+  const record = { date: new Date().toISOString().slice(0, 10), model: painter.model, aspect: ASPECT, status: res.status, ms: Date.now() - started, provider: res.headers.get('x-provider-name'), generation: res.headers.get('x-generation-id') };
   try {
     record.answer = JSON.parse(text);
   } catch {
@@ -50,7 +50,7 @@ if (path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
     console.log('nothing recorded: DREAM_ART_PAINTER is off; unset it, or name a model, to record one picture');
     process.exit(0);
   }
-  const record = await captureImage(OPENROUTER_BASE, process.env.OPENROUTER_API_KEY, painter.model);
+  const record = await captureImage(OPENROUTER_BASE, process.env.OPENROUTER_API_KEY, painter);
   fs.mkdirSync(path.dirname(OUT), { recursive: true });
   fs.writeFileSync(OUT, JSON.stringify(record, null, 2) + '\n');
   console.log(`wrote ${path.relative(process.cwd(), OUT)}: ${record.status} in ${record.ms} ms from ${record.provider}, generation ${record.generation}`);

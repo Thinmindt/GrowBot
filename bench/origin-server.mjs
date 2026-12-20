@@ -16,7 +16,8 @@
  *   WHISPER_URL=http://127.0.0.1:8178/inference node bench/origin-server.mjs
  *   with OPENROUTER_API_KEY in the environment. Optional: ORIGIN_APP_DIR (default app/),
  *   ORIGIN_THIRD_PARTY_DIR (default bench/third-party), ORIGIN_BRAIN_MAP (default bench/origin-brain-map.json),
- *   DREAM_ART_PAINTER (an OpenRouter image model, default google/gemini-3.1-flash-image, or off).
+ *   DREAM_ART_PAINTER (an OpenRouter image model, default google/gemini-3.1-flash-image, or off), the
+ *   painter when there is no pick from the painter list (bench/origin-use.mjs).
  */
 
 import http from 'node:http';
@@ -28,7 +29,7 @@ import { pipeline } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { createStore } from './origin-store.mjs';
 import { callBrain, modelCatalog, OPENROUTER_BASE } from './origin-brain.mjs';
-import { dreamArt, painterFromEnv, createArtGuard } from './origin-dream-art.mjs';
+import { dreamArt, painterFor, createArtGuard, PAINTERS, PICK } from './origin-dream-art.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -301,7 +302,8 @@ if (path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
     console.error('not starting: ' + refusal);
     process.exit(1);
   }
-  const painter = () => painterFromEnv(env);
+  const painters = JSON.parse(fs.readFileSync(PAINTERS, 'utf8'));
+  const painter = () => painterFor(env, painters, PICK);
   const server = createOriginServer({
     originUrl: env.ORIGIN_URL,
     appDir: env.ORIGIN_APP_DIR || path.join(__dirname, '..', 'app'),
