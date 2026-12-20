@@ -182,11 +182,18 @@ test('the settings screen has a dream painter row under the brain dial that open
   assert.deepEqual(posts.at(-1), ['/api/painter', 'POST', { slug: 'x/t' }]);
   assert.deepEqual([W.rs, painterLine(win.orCfg.painter)], ['', 'x/t (trial), picked']);
   // A refused pick keeps the row as it was and says so.
-  answer = { ok: false, status: 400 };
+  answer = { ok: false, status: 400, json: async () => ({ error: 'not_a_painter' }) };
   painterTap('x/p', false);
   await settled();
   assert.equal(win.orCfg.painter.slug, 'x/t');
   assert.ok(painterRow(win.orCfg.painter).includes("couldn't save that, try again"));
+  answer = { ok: true, json: async () => ({ source: 'picked', slug: 'x/p', choices }) };
+  painterTap('x/p', false);
+  await settled();
+  assert.ok(!painterRow(win.orCfg.painter).includes("couldn't save that")); // the next pick that goes through clears it
+  // An origin from before the picker (no `choices`), as between a deploy's fast-forward and its restart: the row, nothing to pick.
+  assert.ok(painterRow({ source: 'picked', slug: 'x/p' }).includes('<small>x/p, picked<br>'));
+  assert.deepEqual(buttons(painterRow({ source: 'picked', slug: 'x/p' })), []);
 });
 
 test('a pick from the phone: a probed painter on the server\'s list is written and answered as the config names it; anything else is refused and the pick file is left byte for byte', async (t) => {
