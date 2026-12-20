@@ -625,7 +625,9 @@ a zero-retention provider, start the origin with `DREAM_ART_PAINTER=off` (for th
 The painter is picked on this computer with `use`, or on the phone's settings screen. Either way the
 pick is one for the whole box: every device and the computer get the same painter, from the next
 picture call. The phone's pick goes to `POST /api/painter`, and the Origin check (the guard above) is
-the only thing in front of it: any device on the tailnet that opens the page can change the pick. The
+the only thing in front of it. That check stops only other sites' pages in a browser: any device on
+the tailnet, or any program on this computer, that sends the origin's own Origin header (the page does,
+and so can curl) can change the pick, without opening the page. The
 page sends no painter with a picture call (the house picks its own). Three pieces:
 
 - **The painter list**, [origin-painters.json](origin-painters.json), apart from the brain's. Each

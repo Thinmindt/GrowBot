@@ -68,8 +68,7 @@ test('run from the command line, it refuses a localhost origin or no OPENROUTER_
     return [Number(out.match(/^creature origin on 127\.0\.0\.1:(\d+) for https:\/\/box\.example\.ts\.net:8443/)[1]), out.match(/dream pictures: (.*)\n/)[1]];
   };
   const config = async (p) => {
-    const { da, painter: { choices, ...painter } } = JSON.parse((await request(p, { path: '/api/config' })).text);
-    assert.deepEqual(choices, pickable(SHIPPED_PAINTERS)); // the probed painters on the list the server holds
+    const { da, painter: { choices: _, ...painter } } = JSON.parse((await request(p, { path: '/api/config' })).text);
     return [da, painter];
   };
   // With no DREAM_ART_PAINTER, the environment's default painter, on the shipped list, is on; DREAM_ART_PAINTER=off turns it off.

@@ -10,8 +10,9 @@
  * listed models (origin-brain.mjs), dream pictures on
  * OpenRouter's Images API (origin-dream-art.mjs), the dream painter pick from the phone's settings
  * screen and hearing through a local whisper server. Everything else under /api answers 501.
- * The painter pick is a write any device on the tailnet that opens the page can make: the Origin
- * check in `guard` is its only guard. See bench/README.md, "The creature origin".
+ * The painter pick's only guard is the Origin check in `guard`, which stops only other sites' pages in
+ * a browser: any device on the tailnet, or program on this computer, that sends the origin's own Origin
+ * header can change the pick. See bench/README.md, "The creature origin".
  *
  * Usage:
  *   ORIGIN_URL=https://<machine>.<tailnet>.ts.net:8443 ORIGIN_PORT=8791 ORIGIN_STORE_DIR=~/growbot-origin-store \
@@ -19,7 +20,7 @@
  *   with OPENROUTER_API_KEY in the environment. Optional: ORIGIN_APP_DIR (default app/),
  *   ORIGIN_THIRD_PARTY_DIR (default bench/third-party), ORIGIN_BRAIN_MAP (default bench/origin-brain-map.json),
  *   DREAM_ART_PAINTER (an OpenRouter image model, default google/gemini-3.1-flash-image, or off), the
- *   painter when there is no pick from the painter list (bench/origin-use.mjs) if it is on that list,
+ *   painter when there is no pick from the painter list (bench/origin-use.mjs or the phone) if it is on that list,
  *   and off whatever the pick.
  *   The tests set ORIGIN_PAINTER_PICK to keep their pick apart from the checkout's; on the box it stays
  *   unset, since bench/origin-use.mjs writes only bench/origin-painter-pick.
