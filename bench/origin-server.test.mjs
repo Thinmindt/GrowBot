@@ -241,6 +241,15 @@ test('the settings screen has a dream painter row under the brain dial that open
   await settled();
   assert.deepEqual([posts.length - sent, win.orCfg.painter.slug, W.note], [6, 'x/p', '']);
   assert.equal(pending.size, 0); // every pick, answered or refused, leaves no 20 s timer behind
+  // A browser with no AbortController: the pick goes out with no signal and no timer, and its answer frees the picker.
+  const sentBare = [];
+  const fetchBare = async (url, init) => (sentBare.push(init), { ok: true, json: async () => ({ source: 'picked', slug: 'x/p', choices }) });
+  const tapBare = new Function('W', 'window', 'fetch', 'renderBrainP', 'setTimeout', 'clearTimeout', 'AbortController', `${icons}\n${esc}\n${wRow}\n${block}; return painterTap;`)({}, { orCfg: { painter: { source: 'default', slug: 'x/d', choices } } }, fetchBare, () => {}, setTimer, clearTimer, undefined);
+  tapBare('x/p', false);
+  assert.deepEqual([sentBare.length, sentBare[0].signal, pending.size], [1, undefined, 0]);
+  await settled();
+  tapBare('x/p', false);
+  assert.equal(sentBare.length, 2);
   // An origin from before the picker (no `choices`), as between a deploy's fast-forward and its restart: the row, nothing to pick.
   assert.ok(painterRow({ source: 'picked', slug: 'x/p' }).includes('<small>x/p, picked<br>'));
   assert.deepEqual(buttons(painterRow({ source: 'picked', slug: 'x/p' })), []);
