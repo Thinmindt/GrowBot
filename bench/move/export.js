@@ -3,8 +3,9 @@
 const EXPECTED_BUILD = '5JmzhCaJ7ask'; // the build app/ was copied from (app/README.md)
 
 const databases = await indexedDB.databases();
+console.log(`databases: ${databases.map((db) => `${db.name} version ${db.version}`).join(', ')}`);
 if (databases.length !== 1 || databases[0].name !== 'gb_vismem' || databases[0].version !== 2) {
-  stop(`expected one database, gb_vismem at version 2, and found ${JSON.stringify(databases)}`);
+  stop('expected one database, gb_vismem at version 2');
 }
 const db = await settled(indexedDB.open('gb_vismem'));
 if ([...db.objectStoreNames].join() !== STORES.join()) stop(`gb_vismem holds other stores: ${[...db.objectStoreNames]}`);

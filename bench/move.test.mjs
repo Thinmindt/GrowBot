@@ -219,9 +219,10 @@ test('the export stops unless picture memory is exactly gb_vismem 2 with its thr
   for (const [indexedDB, why] of cases) assert.match((await run('export', { keys: { pb2_sid: SID }, indexedDB })).error, why);
 });
 
-test('the dry run gives the counts per store and owner, the build, and the bookmark', async () => {
+test('the dry run gives the databases, the counts per store and owner, the build, and the bookmark', async () => {
   const page = await run('export', { keys: { pb2_sid: SID, gb_gufleet: '1' }, indexedDB: await pictures(ROWS), bld: 'another' });
   const said = page.lines.join('\n');
+  assert.match(said, /^databases: gb_vismem version 2$/m);
   assert.match(said, /meta: 1 rows\n {2}owner #[0-9a-f]{8} \(Sprout\): 1\nrefs: 3 rows\n {2}owner #[0-9a-f]{8} \(Sprout\): 2\n {2}owner #[0-9a-f]{8}: 1\nruns: 0 rows/);
   assert.match(said, /runs build another; app\/ is a copy of 5JmzhCaJ7ask/);
   assert.match(said, /ends in \/\?vmcompare=same&getupauto=1&getupreflex=1/);
