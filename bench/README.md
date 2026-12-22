@@ -957,7 +957,8 @@ class, never a value, and shows the part of a name that can hold a code or an id
 Two of these are missed here. The saved travel cards hold the password of the body's own setup network, so the page
 here does not offer "robot somewhere new?". A saved voice pick that holds a Fish Audio key stays behind with the key.
 
-**The steps.** Nothing is deployed to this origin until step 10 has passed: the list must match the page it serves.
+**The steps.** Nothing is deployed to this origin until step 10 has passed or the move is rolled back: the list must
+match the page it serves.
 
 1. Make a checkout of `main` apart from the live one, on the same computer. In it, `diff -r app ~/growbot-bench/app`
    prints nothing and `node --test bench/move.test.mjs` passes. If the diff prints anything, check out the commit that
@@ -976,9 +977,10 @@ here does not offer "robot somewhere new?". A saved voice pick that holds a Fish
    credential or a code; the move then waits for a change to the rules. Read the unknown keys, the build and the
    bookmark's ending, then type `go()`. The file, `sprout-move-<date>.json`, is in the phone's Downloads.
 5. If it said `DECIDE FIRST`, the import will refuse the file: settle that on growbot.dev, then export again (below).
-6. **The fence.** In the phone's Chrome, Settings → Site settings → JavaScript, block `growbot.dev`. Close the tab,
-   then open `https://growbot.dev/`: it must be a dark screen with empty boxes and no creature. If the creature shows,
-   it ran and the file is out of date: export again. Remove growbot.dev's home-screen icon, and never clear its data:
+6. **The fence.** In the phone's Chrome, Settings → Site settings → JavaScript, block `growbot.dev`. Close every
+   growbot.dev tab: one already open keeps running behind the block. Then open `https://growbot.dev/`: it must be a
+   dark screen with empty boxes and no creature. If the creature shows, it ran and the file is out of date: export
+   again. Remove growbot.dev's home-screen icon, and never clear its data:
    that copy is the rollback.
 7. Close every tab of this origin and clear its site data in Chrome's site settings. Open
    `https://<machine>.<tailnet>.ts.net:8443/v3/soul.js`, never `/` or `/move`, which start a creature, and inspect it.
@@ -998,9 +1000,9 @@ here does not offer "robot somewhere new?". A saved voice pick that holds a Fish
       shows the icon kept `?vmcompare=same`.
 11. Move the file off the phone (below).
 
-**To export again,** delete the earlier file from the phone, its trash included: it would still import with every
-line `ok`. Allow JavaScript for `growbot.dev` again, since the export hangs behind the block. Then start from step 3,
-and do step 6 in full.
+**To export again,** close every growbot.dev tab, so that no creature runs while the export reads. Delete the earlier
+file from the phone, its trash included: it would still import with every line `ok`. Allow JavaScript for
+`growbot.dev` again, since the export hangs behind the block. Then start from step 3, and do step 6 in full.
 
 **The file** holds the creature's soul, its pictures and its journal key, so it is kept like a key: moved off the
 phone, its trash included, to a folder on this computer that no agent seat mounts, such as `ORIGIN_STORE_DIR`. It
@@ -1011,7 +1013,8 @@ browser drops growbot.dev's.
 **The rollback.** Close every tab of this origin and block JavaScript for its address. Open it once: no creature may
 show. Then allow growbot.dev again and open it. The creature is back as it was at the export. Everything it learned
 here since stays behind: faces, pictures, the soul's growth, calibration. Never allow both at once: two pages with
-one body id both drive the body.
+one body id both drive the body. A second move starts from step 1, and allows this origin again only once growbot.dev
+is blocked.
 
 **Retired on day 14**, with the file: delete `bench/move/`, `bench/move.test.mjs`, their paragraph under
 [Tests](#tests), and this section except the fence and the rollback, which hold for as long as growbot.dev's copy is
