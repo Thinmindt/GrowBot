@@ -174,7 +174,6 @@ test('the settings screen has a dream painter row under the brain dial that open
   await settled();
   assert.deepEqual(posts, [['/api/painter', 'POST', { slug: 'x/p' }]]);
   assert.equal(painterLine(win.orCfg.painter), 'x/p, picked');
-  assert.equal(pending.size, 0); // an answered pick leaves no 20 s timer behind
   // A trial painter: tap one arms it and sends nothing; cancel disarms; tap two, on the red button, picks it.
   painterTap('x/t', false);
   assert.deepEqual([W.rs, W.pa, posts.length], ['paint', 'x/t', 1]);
@@ -241,6 +240,7 @@ test('the settings screen has a dream painter row under the brain dial that open
   painterTap('x/p', false);
   await settled();
   assert.deepEqual([posts.length - sent, win.orCfg.painter.slug, W.note], [6, 'x/p', '']);
+  assert.equal(pending.size, 0); // every pick, answered or refused, leaves no 20 s timer behind
   // An origin from before the picker (no `choices`), as between a deploy's fast-forward and its restart: the row, nothing to pick.
   assert.ok(painterRow({ source: 'picked', slug: 'x/p' }).includes('<small>x/p, picked<br>'));
   assert.deepEqual(buttons(painterRow({ source: 'picked', slug: 'x/p' })), []);
