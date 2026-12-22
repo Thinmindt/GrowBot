@@ -16676,11 +16676,11 @@ function painterTap(slug,go){
   if(!go&&painterTrial(window.orCfg.painter,slug)){ W.rs="paint"; W.pa=slug; W.note=""; renderBrainP(); return; }
   if(W.pw) return;   // one pick in flight, so the answer drawn is the pick file's last write: two at once could land in either order
   W.pw=1;
-  var ac=(typeof AbortController==="function")?new AbortController():null;   // dropped after 20 s, as the page's other POSTs are, so a stalled pick frees the picker
-  if(ac) setTimeout(function(){ ac.abort(); },20000);
+  var ac=(typeof AbortController==="function")?new AbortController():null;   // dropped after 20 s, as the Move-me flow's POSTs are (_mvPost), so a stalled pick frees the picker
+  var t=ac?setTimeout(function(){ ac.abort(); },20000):0;
   fetch("/api/painter",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({slug:slug}),signal:ac?ac.signal:undefined})
     .then(function(r){ if(!r.ok) throw new Error(r.status); return r.json(); })
-    .then(function(a){ W.pw=0; window.orCfg.painter=a; W.rs=""; W.note=""; renderBrainP(); },function(){ W.pw=0; W.note="paint"; renderBrainP(); }); }
+    .then(function(a){ clearTimeout(t); W.pw=0; window.orCfg.painter=a; W.rs=""; W.note=""; renderBrainP(); },function(){ clearTimeout(t); W.pw=0; W.note="paint"; renderBrainP(); }); }
 /*}DREAM-PAINTER*/
 /* 1117 RESET HIS BRAIN, in the soul row (the host's brainReset / brainUndo do the work, see BRAIN-RESET). Tap one only arms
    it (W.rs) and says what happens; tap two, on the red button, does it. "undo reset" shows while the copy is kept. */

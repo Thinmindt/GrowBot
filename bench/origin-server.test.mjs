@@ -128,7 +128,10 @@ test('the settings screen has a dream painter row under the brain dial that open
   const posts = [];
   let answer;
   const fetch = async (url, init) => (posts.push([url, init.method, JSON.parse(init.body)]), typeof answer === 'function' ? answer(init) : answer);
-  const { painterLine, painterRow, painterTap } = new Function('W', 'window', 'fetch', 'renderBrainP', `${icons}\n${esc}\n${wRow}\n${block}; return { painterLine, painterRow, painterTap };`)(W, win, fetch, () => {});
+  const pending = new Set(); // the block's timers that have neither fired nor been cleared
+  const setTimer = (f, ms) => { const id = globalThis.setTimeout(() => (pending.delete(id), f()), ms); pending.add(id); return id; };
+  const clearTimer = (id) => (pending.delete(id), globalThis.clearTimeout(id));
+  const { painterLine, painterRow, painterTap } = new Function('W', 'window', 'fetch', 'renderBrainP', 'setTimeout', 'clearTimeout', `${icons}\n${esc}\n${wRow}\n${block}; return { painterLine, painterRow, painterTap };`)(W, win, fetch, () => {}, setTimer, clearTimer);
   const settled = () => new Promise((r) => setImmediate(r));
   assert.ok(page.includes(`id="gbkCsDef">use default</button></div></div></div>';\n  }\n  h+=painterRow(window.orCfg&&window.orCfg.painter);`)); // right under the brain dial
   const click = page.match(/g\("gbkBBody"\)\.addEventListener\("click",function\(e\)\{\n([\s\S]*?)\n \}\);\n/)[1]; // the panel's click handler
@@ -171,7 +174,7 @@ test('the settings screen has a dream painter row under the brain dial that open
   await settled();
   assert.deepEqual(posts, [['/api/painter', 'POST', { slug: 'x/p' }]]);
   assert.equal(painterLine(win.orCfg.painter), 'x/p, picked');
-  assert.ok(painterRow(win.orCfg.painter).includes('data-paint="x/p" aria-pressed="true"'));
+  assert.equal(pending.size, 0); // an answered pick leaves no 20 s timer behind
   // A trial painter: tap one arms it and sends nothing; cancel disarms; tap two, on the red button, picks it.
   painterTap('x/t', false);
   assert.deepEqual([W.rs, W.pa, posts.length], ['paint', 'x/t', 1]);
@@ -220,7 +223,7 @@ test('the settings screen has a dream painter row under the brain dial that open
   painterTap('x/p', false); // and after a refusal too
   await settled();
   assert.equal(posts.length - sent, 3);
-  // A pick whose answer never comes is dropped after 20 s, as the page's other POSTs are: the note shows and the next tap goes out.
+  // A pick whose answer never comes is dropped after 20 s, as the Move-me flow's POSTs are: the note shows and the next tap goes out.
   t.mock.timers.enable({ apis: ['setTimeout'] });
   answer = { ok: true, json: async () => ({ source: 'picked', slug: 'x/q', choices }) };
   painterTap('x/q', false);
