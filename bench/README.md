@@ -936,6 +936,65 @@ hold if it is the ear's), wait for port 8178 as in the install (`while ss -tan '
 set the hold, and after each restart of Windows or the distro it has to be started again. To remove the
 units too, delete the three files from `~/.config/systemd/user/` and run `systemctl --user daemon-reload`.
 
+### The move
+
+[move/](move/) takes the creature from growbot.dev to this origin once, whole: the page's stored keys, and picture
+memory with its rows. Two snippets, pasted into the phone's browser console over USB, do it: the export saves one
+file on growbot.dev and the import writes that file here. Each first prints what it would do, and does it on `go()`.
+The browser steps marked † are from memory, untried on a phone.
+
+**What crosses.** Only keys that [allowlist.json](move/allowlist.json) names, a list
+[allowlist.mjs](move/allowlist.mjs) makes from every file in `app/`. The export prints each key's length, hash and
+class, never a value, and shows the part of a name that can hold a code or an id as a short hash.
+
+| Class | In the file |
+|---|---|
+| allowed; reported (switches worth a look before `go()`) | yes |
+| credential, redeem code, watch link, credits lane (`HELD` in [rules.mjs](move/rules.mjs)) | no, neither name nor value |
+| unknown: a key `app/` does not name, from a newer growbot.dev build | no |
+| pending erase (`pb2_erase`) | no |
+
+Among the credentials are the saved travel cards, which hold the password of the body's own setup network, so the
+page here does not offer them until the body is set up again.
+
+**The steps.** Nothing is deployed from the export until the creature is up here: the list must match the page this
+origin serves.
+
+1. Make a checkout of `main` apart from the live one, on the same computer. In it, `diff -r app ~/growbot-bench/app`
+   prints nothing and `node --test bench/move.test.mjs` passes.
+2. On growbot.dev, write down "brain now" and "use default" from Settings → brain. Close every growbot.dev tab.
+3. Plug the phone in with USB debugging on, and on the phone open `https://growbot.dev/v3/soul.js`, which shows a
+   script and starts nothing. On the computer open `chrome://inspect` and inspect that tab. †
+4. Paste what `node bench/move/paste.mjs export ~/growbot-bench` prints into the console. (Chrome may ask for
+   `allow pasting` first. †) It stops if picture memory is not as `app/` makes it, or if a key that crosses repeats a
+   credential or a code. Read the unknown keys, the build and the bookmark's ending, then type `go()`. The file,
+   `sprout-move-<date>.json`, is in the phone's Downloads.
+5. If it said `DECIDE FIRST`, the import will refuse the file: settle that on growbot.dev and start again from step 2.
+6. **The fence.** In the phone's Chrome, Settings → Site settings → JavaScript, block `growbot.dev`. † Close the tab,
+   then open `https://growbot.dev/`: it must be a dark screen with empty boxes, no face and no words. If the creature
+   shows, it ran and the file is out of date: close it, fix the block and start again from step 3. Remove growbot.dev's home-screen icon, and never clear its
+   data: that copy is the rollback.
+7. Close every tab of this origin and clear its site data in Chrome's site settings. † Open
+   `https://<machine>.<tailnet>.ts.net:8443/v3/soul.js`, never `/` or `/move`, which start a creature, and inspect it.
+8. Paste what `node bench/move/paste.mjs import ~/growbot-bench` prints. Tap the file button on the phone and pick
+   the file. It stops if the address is not empty, the file does not match its own hashes, or no picture is under the
+   creature's own tag. Read what it will write, what it holds back and the brain pick, which it keeps only when
+   `origin-brain-map.json` lists it. Type `go()`. Every line must say `ok`.
+9. Close that tab and open the bookmark: this origin's address with the ending from step 4. Do not press pair.
+   `?vmcompare=same` is what keeps picture memory working (above). Add the home-screen icon from the bookmark.
+
+**The file** holds the creature's soul, its pictures and its journal key, so it is kept like a key: moved off the
+phone, its trash included, to a folder on this computer that no agent seat mounts, such as `ORIGIN_STORE_DIR`. It
+never goes into a chat or a backup that leaves the house. Delete it 14 days after the move.
+
+**The rollback.** Block JavaScript for this origin's address, unblock growbot.dev and open it. The creature is back as it was
+at the export. Everything it learned here since stays behind: faces, pictures, the soul's growth, calibration. Never
+unblock one without blocking the other: two pages with one body id both drive the body.
+
+**Retired on day 14**, with the file: delete `bench/move/`, `bench/move.test.mjs` and this section. Until then a change
+to `app/` that adds or drops a key fails the test that pins the list, and the deploy refuses. Decide whether the new
+key belongs in `HELD`, then run `node bench/move/allowlist.mjs`.
+
 ## Tests
 
 ```bash
@@ -955,3 +1014,6 @@ every field and key, except the ones that say what a file or row is (`format`, `
 The creature origin's tests stand in for OpenRouter and whisper with servers on 127.0.0.1 and write
 only to temporary folders, so they need no network and no key. The two that read OpenRouter's
 recorded answers read the committed captures, above.
+
+The move's tests run both snippets as they are pasted, on a made-up creature in stand-ins for localStorage and
+IndexedDB. The stand-ins prove nothing about a real browser; the rehearsal in a desktop browser did that.
