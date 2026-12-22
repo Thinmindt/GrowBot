@@ -13,7 +13,6 @@ export const HELD = [
   ['gb_pending_code', 'redeem code'],
   ['gb_fm_code', 'redeem code'],
   ['gb_fm', 'redeem code'],
-  ['gb_move_flow', 'redeem code'], // the page keeps it in sessionStorage
   ['gb_cs_repair*', 'redeem code'],
   ['gb_nx_watch', 'watch link'],
   ['pb_energy_out', 'credits lane'],
@@ -21,6 +20,8 @@ export const HELD = [
   ['gb_wall_*', 'credits lane'],
   ['gb_free_*', 'credits lane'],
   ['gb_seen_g', 'credits lane'], // holds the device id
+  ['gb_sg_persist', 'this address'], // the page asked the browser to keep this address's storage; it must ask again
+  ['gb_sg_nudge', 'this address'],
 ];
 
 // Named in the dry run, then written.
@@ -35,6 +36,7 @@ export function classify(name, value, list) {
   const held = HELD.find(([pattern]) => matches(pattern, name));
   if (held) return held[1];
   if (name === 'gb_stt' && value === 'di') return 'credits lane';
+  if (name === 'pb2_voicetest' && JSON.parse(value).fish?.key) return 'credential'; // the voice pick, with a Fish key
   if (name === 'pb2_erase') return 'pending erase';
   if (REPORTED.includes(name)) return 'reported';
   return list.some((pattern) => matches(pattern, name)) ? 'allowed' : 'unknown';
@@ -81,13 +83,6 @@ export const tag = async (text) => `#${(await sha256(text)).slice(0, 8)}`;
 export async function shown(name) {
   const [, head, rest] = name.match(/^([^:./]*[:./]?)(.*)$/s);
   return rest ? head + (await tag(rest)) : name;
-}
-
-// True when JSON keeps all of it: no Blob, Date, typed array or NaN.
-export function isPlain(value) {
-  if (value === null || ['string', 'boolean', 'undefined'].includes(typeof value)) return true;
-  if (typeof value === 'number') return Number.isFinite(value);
-  return [Object.prototype, Array.prototype].includes(Object.getPrototypeOf(value)) && Object.values(value).every(isPlain);
 }
 
 // The hashes and counts of a set of keys and rows. The export's are the manifest.

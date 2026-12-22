@@ -13,6 +13,7 @@ async function load(file) {
   const ns = namespace((name) => keys[name]);
   if (!rows.refs.some((row) => row.ns === ns)) stop("no picture is under Sprout's own tag, so none would show");
 
+  console.log(`the file was made ${manifest.made}`);
   const write = {};
   for (const [name, value] of Object.entries(keys)) {
     const kind = classify(name, value, ALLOWED);

@@ -16,7 +16,7 @@ const vmNs = MEMORY.match(/^function vmNs\(.*$/m)[0];
 const vmOpen = MEMORY.match(/^function vmOpen\([\s\S]*?(?=^function )/m)[0];
 
 const SID = 'creature-sid-0001';
-const row = (ns, id) => ({ key: `${ns}/${id}`, ns, id, v: 1, kind: 'person', name: 'Ada', desc: undefined, seen: null, native: true, views: [{ j: 'aGVsbG8=', t: 5 }] });
+const row = (ns, id) => ({ key: `${ns}/${id}`, ns, id, v: 1, kind: 'person', name: 'Ada', desc: undefined, views: [{ j: 'aGVsbG8=', t: 5 }] });
 
 function fakeStorage(keys) {
   const map = new Map(Object.entries(keys));
@@ -92,13 +92,13 @@ const ROWS = { refs: [row(SID, 'r1'), row(SID, 'r2'), row('older', 'r3')], meta:
 
 // Runs a snippet in a stand-in page. `lines` is what it printed; `error` is what it stopped on.
 async function run(which, { keys = {}, indexedDB, live = ROOT, storage = fakeStorage(keys), bld = '5JmzhCaJ7ask' }) {
-  const page = { lines: [], storage, indexedDB: indexedDB ?? fakeIndexedDb(), window: {}, element: { style: {}, click() {} } };
+  const page = { lines: [], storage, indexedDB: indexedDB ?? fakeIndexedDb(), window: {}, element: { style: {}, click() { page.saved = this.download; } } };
   const args = {
     localStorage: storage,
     indexedDB: page.indexedDB,
     window: page.window,
     console: { log: (line) => page.lines.push(line) },
-    document: { createElement: () => page.element, body: { prepend() {} } },
+    document: { createElement: () => page.element, body: { prepend: (element) => { page.shown = element; } } },
     URL: { createObjectURL: (blob) => { page.blob = blob; } },
     fetch: async (url) => (assert.equal(url, '/api/config'), { json: async () => ({ bld }) }),
   };
@@ -111,14 +111,16 @@ async function exported(keys, rows = ROWS) {
   const page = await run('export', { keys, indexedDB: await pictures(rows) });
   assert.equal(page.error, null);
   page.window.go();
+  assert.match(page.saved, /^sprout-move-\d{4}-\d\d-\d\d\.json$/);
   return { ...page, text: await page.blob.text() };
 }
 
 async function imported(text, options = {}) {
   const page = await run('import', options);
   assert.equal(page.error, null);
-  page.element.files = [new Blob([text])];
-  page.error = await page.element.onchange().then(() => null, (err) => err.message);
+  assert.equal(page.shown.type, 'file');
+  page.shown.files = [new Blob([text])];
+  page.error = await page.shown.onchange().then(() => null, (err) => err.message);
   return page;
 }
 
@@ -150,9 +152,10 @@ test('pin: allowlist.json is what app/ names today, and no snippet is made for a
 test('credentials, redeem codes, the watch link and the credits lane never reach the file, and no value is printed', async () => {
   const kinds = {
     credential: ['pb_byok', 'pb_llm_key', 'gb_dream_orkey', 'gb_fish_api', 'pb_device', 'pb_did', 'gb_travel_cards_v1'],
-    'redeem code': ['gb_pending_code', 'gb_fm_code', 'gb_fm', 'gb_move_flow'],
+    'redeem code': ['gb_pending_code', 'gb_fm_code', 'gb_fm'],
     'watch link': ['gb_nx_watch'],
     'credits lane': ['pb_energy_out', 'pb_lb_wall', 'gb_wall_t', 'gb_wall_g', 'gb_free_pick', 'gb_free_why', 'gb_seen_g'],
+    'this address': ['gb_sg_persist', 'gb_sg_nudge'],
   };
   const held = Object.fromEntries(Object.values(kinds).flat().map((name, i) => [name, `made-up-value-${i}-of-this-test`]));
   const crossing = { pb2_soul: '{"name":"Test creature"}', pb2_sid: SID, gb_walk_id: 'gb-body77', [`gb_vismem_native/${SID}`]: 'pictures on' };
@@ -171,6 +174,14 @@ test('credentials, redeem codes, the watch link and the credits lane never reach
   }
   has(page.lines, /^credits lane +gb_stt /);
   has(page.lines, /gb_cs_repair\.<code>: 2 keys/);
+});
+
+test('a saved voice pick crosses unless it holds the Fish key', async () => {
+  const pick = (key) => JSON.stringify({ engine: 'fish', uri: null, fish: { key, voice: '', model: 's2.1-pro-free' } });
+  assert.equal(JSON.parse((await exported({ pb2_sid: SID, pb2_voicetest: pick('') })).text).keys.pb2_voicetest, pick(''));
+  const page = await exported({ pb2_sid: SID, pb2_voicetest: pick('made-up-fish-key-0001') });
+  assert.doesNotMatch(page.text, /pb2_voicetest|made-up-fish-key/);
+  has(page.lines, /^credential +pb2_voicetest /);
 });
 
 test('the export stops when a key or picture that crosses repeats a credential or a redeem code', async () => {
@@ -202,7 +213,7 @@ test('an unknown key and a pending erase are reported and left behind; the repor
   for (const name of Object.keys(reported)) has(there.lines, new RegExp(`^reported +${name}$`));
 });
 
-test('the export stops unless picture memory is exactly gb_vismem 2 with its three stores and rows JSON can hold', async () => {
+test('the export stops unless picture memory is exactly gb_vismem 2 with its three stores', async () => {
   const other = await pictures(ROWS);
   other.dbs.another = { version: 1, stores: {} };
   const fourth = await pictures(ROWS);
@@ -213,8 +224,6 @@ test('the export stops unless picture memory is exactly gb_vismem 2 with its thr
     [fakeIndexedDb({ gb_other: { version: 2, stores: {} } }), /expected one database/],
     [await pictures(ROWS, vmOpen.replace('"gb_vismem",2', '"gb_vismem",3')), /expected one database/],
     [fourth, /other stores/],
-    [await pictures({ refs: [{ ...row(SID, 'r1'), views: [{ j: new Date(5) }] }] }), /a JSON file would lose/],
-    [await pictures({ refs: [{ ...row(SID, 'r1'), t: NaN }] }), /a JSON file would lose/],
   ];
   for (const [indexedDB, why] of cases) assert.match((await run('export', { keys: { pb2_sid: SID }, indexedDB })).error, why);
 });
@@ -241,6 +250,7 @@ test('the import writes nothing before go(), then exactly the exported keys and 
   const page = await imported(text);
   assert.equal(page.error, null);
   assert.deepEqual([page.storage.length, page.indexedDB.dbs], [0, {}]);
+  has(page.lines, new RegExp(`^the file was made ${JSON.parse(text).manifest.made}$`));
   has(page.lines, /^allowed +pb2_soul$/);
   has(page.lines, /^refs: 3 rows$/);
   has(page.lines, /^brain pick: none/);

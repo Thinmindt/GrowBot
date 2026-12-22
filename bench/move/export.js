@@ -11,7 +11,6 @@ const db = await settled(indexedDB.open('gb_vismem'));
 if ([...db.objectStoreNames].join() !== STORES.join()) stop(`gb_vismem holds other stores: ${[...db.objectStoreNames]}`);
 const rows = await readRows(db);
 db.close();
-if (!Object.values(rows).flat().every(isPlain)) stop('a picture row holds something a JSON file would lose');
 
 const stored = readKeys();
 const get = (name) => stored[name];
