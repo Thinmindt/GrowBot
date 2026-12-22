@@ -729,7 +729,9 @@ order, a trial painter marked `· trial`. The painter picked now is lit. A tap o
 picks it. A trial painter takes two taps, as resetting the brain does: the first says the dream's
 words may be kept by whoever paints them and shows a red "yes, paint with it" and "cancel"; the
 second, on the red button, picks it. One pick is on its way at a time: a tap while one is waiting for
-its answer does nothing, so the row always draws the pick the origin wrote last. There is no `off`
+its answer does nothing. A pick with no answer after 20 s is dropped and the row says "couldn't save
+that"; the origin may still have written it, so the row shows the pick as of the origin's last answer
+until the page loads again. There is no `off`
 and no "back to default" here: on the phone,
 the "Dream pictures" row turns pictures off for that phone.
 
