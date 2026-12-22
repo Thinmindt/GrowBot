@@ -6,7 +6,8 @@
  * reads back a data URL. The prompt is built here from the dream's sentences and scene words, which
  * go to OpenRouter and the provider it routes to, never to the log. A runaway guard sits in front of
  * every call: one at a time, a gap between calls, and an hourly fuse that holds pictures off until
- * the server restarts. The painter is the operator's pick from the painter list, or with no pick the
+ * the server restarts. The painter is the operator's pick from the painter list (on the computer or the
+ * phone's settings screen), or with no pick the
  * one DREAM_ART_PAINTER names, if it is on the list. See bench/README.md, "Dream pictures" and "The painter dial".
  */
 
@@ -37,7 +38,7 @@ export const FUSE_PER_HOUR = 10;
 const HOUR = 60 * 60 * 1000;
 export const PAINT_MS = 25 * 1000; // the page gives up at 30 s
 
-// The painter list, and the operator's pick from it, written by bench/origin-use.mjs.
+// The painter list, and the operator's pick from it, written by bench/origin-use.mjs or from the phone.
 export const PAINTERS = fileURLToPath(new URL('./origin-painters.json', import.meta.url));
 export const PICK = fileURLToPath(new URL('./origin-painter-pick', import.meta.url));
 
@@ -66,6 +67,27 @@ export function probedPainter(list, slug) {
   const probe = entry?.probed;
   const same = probe && probe.quality === entry.quality && probe.trial === entry.trial && JSON.stringify(probe.shapes) === JSON.stringify(entry.shapes);
   return same ? { model: slug, shapes: entry.shapes, quality: entry.quality, ...(entry.trial && { trial: true }) } : null;
+}
+
+// The painters a pick may name, in the list's order, each trial painter marked: the phone's choices.
+export function pickable(list) {
+  return Object.keys(list).filter((slug) => probedPainter(list, slug)).map((slug) => (list[slug].trial ? { slug, trial: true } : { slug }));
+}
+
+// Writes the pick file whole: a temp file beside it, then a rename, so a call that reads it mid-write
+// finds the old pick or the new one, never none. A leftover temp file is git-ignored (.gitignore).
+export function savePick(pickFile, pick) {
+  const temp = `${pickFile}.${process.pid}.tmp`;
+  fs.writeFileSync(temp, pick + '\n');
+  fs.renameSync(temp, pickFile);
+}
+
+// The one check-and-write for a painter pick, `use`'s and the phone's (POST /api/painter): a painter
+// the list holds as its own key, with a passed probe. Returns whether it was written.
+export function pickPainter(list, slug, pickFile) {
+  if (!Object.hasOwn(list, slug) || !probedPainter(list, slug)) return false;
+  savePick(pickFile, slug);
+  return true;
 }
 
 // The painter for this call and where it came from, read on every call so a pick needs no restart

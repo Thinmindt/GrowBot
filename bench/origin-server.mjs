@@ -8,8 +8,11 @@
  * page's /api calls: fixed answers for config and device, the journal and episodes store
  * (origin-store.mjs), the brain's lanes through OpenRouter and the brain dial's catalog of the
  * listed models (origin-brain.mjs), dream pictures on
- * OpenRouter's Images API (origin-dream-art.mjs) and hearing through a local whisper server.
- * Everything else under /api answers 501. See bench/README.md, "The creature origin".
+ * OpenRouter's Images API (origin-dream-art.mjs), the dream painter pick from the phone's settings
+ * screen and hearing through a local whisper server. Everything else under /api answers 501.
+ * The painter pick's only guard is the Origin check in `guard`, which stops only other sites' pages in
+ * a browser: any device on the tailnet, or program on this computer, that sends the origin's own Origin
+ * header can change the pick. See bench/README.md, "The creature origin".
  *
  * Usage:
  *   ORIGIN_URL=https://<machine>.<tailnet>.ts.net:8443 ORIGIN_PORT=8791 ORIGIN_STORE_DIR=~/growbot-origin-store \
@@ -17,7 +20,7 @@
  *   with OPENROUTER_API_KEY in the environment. Optional: ORIGIN_APP_DIR (default app/),
  *   ORIGIN_THIRD_PARTY_DIR (default bench/third-party), ORIGIN_BRAIN_MAP (default bench/origin-brain-map.json),
  *   DREAM_ART_PAINTER (an OpenRouter image model, default google/gemini-3.1-flash-image, or off), the
- *   painter when there is no pick from the painter list (bench/origin-use.mjs) if it is on that list,
+ *   painter when there is no pick from the painter list (bench/origin-use.mjs or the phone) if it is on that list,
  *   and off whatever the pick.
  *   The tests set ORIGIN_PAINTER_PICK to keep their pick apart from the checkout's; on the box it stays
  *   unset, since bench/origin-use.mjs writes only bench/origin-painter-pick.
@@ -32,7 +35,7 @@ import { pipeline } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { createStore } from './origin-store.mjs';
 import { callBrain, modelCatalog, OPENROUTER_BASE } from './origin-brain.mjs';
-import { dreamArt, painterFor, createArtGuard, PAINTERS, PICK } from './origin-dream-art.mjs';
+import { dreamArt, painterFor, pickable, pickPainter, createArtGuard, PAINTERS, PICK } from './origin-dream-art.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -41,7 +44,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const CONFIG_SLUG = 'google/gemini-3.8-flash';
 
 // Body caps, counted while reading. The journal's is the cap the page itself writes for (81,920).
-export const CAPS = { journal: 81920, episodes: 1024 * 1024, brain: 8 * 1024 * 1024, hearing: 10 * 1024 * 1024, art: 16 * 1024 };
+export const CAPS = { journal: 81920, episodes: 1024 * 1024, brain: 8 * 1024 * 1024, hearing: 10 * 1024 * 1024, art: 16 * 1024, painter: 1024 };
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -100,13 +103,19 @@ export function guard({ method, host, origin }, opts) {
   return null;
 }
 
+// The dream painter as the settings screen's painter row draws it: painterFor's slug and source, or its
+// cause when there is none, without the painter itself, and the `choices` a pick may name.
+export function painterAnswer({ painter, ...named }, choices) {
+  return { ...named, choices };
+}
+
 // Exactly nine keys. `updatedAt` must be there and nonzero: the page reads its fleet flags only
 // from an answer that has it. `da` is 1 while there is a painter: the page loads its dream stage on
-// the next load after it stores that. `painter` is the dream painter's slug and source, or its cause
-// when there is none, for the settings screen's painter line (`fallback` is the brain's). Never
-// `raw` (redaction off on any origin), `bld` (build reloads), `wall`, `fishwa` or `fellBack`.
-export function configAnswer(updatedAt, { painter, ...named }) {
-  return { ok: true, fast: CONFIG_SLUG, active: CONFIG_SLUG, dream: CONFIG_SLUG, fallback: CONFIG_SLUG, fe: 0, da: painter ? 1 : 0, painter: named, updatedAt };
+// the next load after it stores that. `painter` is painterAnswer's, for the settings screen's painter
+// row (`fallback` is the brain's). Never `raw` (redaction off on any origin), `bld` (build reloads),
+// `wall`, `fishwa` or `fellBack`.
+export function configAnswer(updatedAt, choice, choices) {
+  return { ok: true, fast: CONFIG_SLUG, active: CONFIG_SLUG, dream: CONFIG_SLUG, fallback: CONFIG_SLUG, fe: 0, da: choice.painter ? 1 : 0, painter: painterAnswer(choice, choices), updatedAt };
 }
 
 function sendText(res, status, text) {
@@ -190,7 +199,7 @@ async function api(req, res, url, opts, note) {
   const sid = url.searchParams.get('sid');
   const m = req.method;
 
-  if (p === '/api/config') return sendJson(res, 200, configAnswer(opts.startedAt, opts.choosePainter()));
+  if (p === '/api/config') return sendJson(res, 200, configAnswer(opts.startedAt, opts.choosePainter(), opts.choices));
   if (p === '/api/models') return sendJson(res, 200, modelCatalog(opts.brainMap));
   // A device token of the server's own; nothing checks it later.
   if (p === '/api/device' && m === 'POST') {
@@ -234,6 +243,19 @@ async function api(req, res, url, opts, note) {
     const raw = (await readBody(req, CAPS.brain)).toString('utf8');
     return callBrain(res, raw, { stream: p === '/api/llm-stream', map: opts.brainMap, base: opts.brainBase, key: opts.brainKey, note });
   }
+  // The phone's painter pick, `{slug}`: checked and written as `use` does, then answered with the painter
+  // as the config would name it now. Anything but a painter on the list with a passed probe is 400.
+  if (p === '/api/painter' && m === 'POST') {
+    const raw = await readBody(req, CAPS.painter);
+    let slug;
+    try {
+      slug = JSON.parse(raw.toString('utf8')).slug;
+    } catch {
+      return sendJson(res, 400, { error: 'not_json' });
+    }
+    if (!opts.pickPainter(slug)) return sendJson(res, 400, { error: 'not_a_painter' });
+    return sendJson(res, 200, painterAnswer(opts.choosePainter(), opts.choices));
+  }
   if (p === '/api/dream-art') {
     const raw = (await readBody(req, CAPS.art)).toString('utf8');
     return dreamArt(res, raw, req.headers, { choosePainter: opts.choosePainter, guard: opts.artGuard, base: opts.brainBase, key: opts.brainKey, note });
@@ -243,7 +265,9 @@ async function api(req, res, url, opts, note) {
 }
 
 // `choosePainter` (painterFor's answer) is asked on every call; with none passed there are no dream pictures.
-export function createOriginServer({ originUrl, appDir, thirdPartyDir, store, brainMap, brainBase, brainKey, whisperUrl, choosePainter = () => ({ source: 'none' }), artGuard = createArtGuard() }) {
+// `painters` is the painter list as the server holds it, and a pick from the phone is checked against it
+// and written to `pickFile`; with none passed there is nothing to pick.
+export function createOriginServer({ originUrl, appDir, thirdPartyDir, store, brainMap, brainBase, brainKey, whisperUrl, choosePainter = () => ({ source: 'none' }), painters = {}, pickFile, artGuard = createArtGuard() }) {
   const u = new URL(originUrl);
   const opts = {
     host: u.host,
@@ -256,6 +280,8 @@ export function createOriginServer({ originUrl, appDir, thirdPartyDir, store, br
     brainKey,
     whisperUrl,
     choosePainter,
+    choices: pickable(painters),
+    pickPainter: (slug) => pickPainter(painters, slug, pickFile),
     artGuard,
     startedAt: Date.now(),
   };
@@ -307,7 +333,8 @@ if (path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
     process.exit(1);
   }
   const painters = JSON.parse(fs.readFileSync(PAINTERS, 'utf8'));
-  const choosePainter = () => painterFor(env, painters, env.ORIGIN_PAINTER_PICK || PICK);
+  const pickFile = env.ORIGIN_PAINTER_PICK || PICK;
+  const choosePainter = () => painterFor(env, painters, pickFile);
   const server = createOriginServer({
     originUrl: env.ORIGIN_URL,
     appDir: env.ORIGIN_APP_DIR || path.join(__dirname, '..', 'app'),
@@ -318,6 +345,8 @@ if (path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
     brainKey,
     whisperUrl: env.WHISPER_URL,
     choosePainter,
+    painters,
+    pickFile,
   });
   server.listen(Number(env.ORIGIN_PORT), '127.0.0.1', () => {
     const { address, port } = server.address();

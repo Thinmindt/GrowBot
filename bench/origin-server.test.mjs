@@ -8,14 +8,16 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
-import { createOriginServer, originRefusal, guard, configAnswer, CONFIG_SLUG } from './origin-server.mjs';
+import { createOriginServer, originRefusal, guard, configAnswer, CONFIG_SLUG, CAPS } from './origin-server.mjs';
 import { createStore } from './origin-store.mjs';
+import { painterFor, pickable, PAINTERS } from './origin-dream-art.mjs';
 import { BrainDial } from '../app/brain-dial.js';
 
 const ORIGIN = 'https://box.example.ts.net:8443';
 const HOST = 'box.example.ts.net:8443';
 const SERVER = fileURLToPath(new URL('./origin-server.mjs', import.meta.url));
 const SHIPPED = JSON.parse(fs.readFileSync(fileURLToPath(new URL('./origin-brain-map.json', import.meta.url)), 'utf8'));
+const SHIPPED_PAINTERS = JSON.parse(fs.readFileSync(PAINTERS, 'utf8'));
 
 test('it will not start on a name the page runs unredacted on, or without https', () => {
   for (const url of ['http://box.example.ts.net:8443', 'https://localhost:8443', 'https://127.0.0.1', 'https://box.local:8443', 'https://BOX.LOCAL', 'not a url']) {
@@ -66,7 +68,7 @@ test('run from the command line, it refuses a localhost origin or no OPENROUTER_
     return [Number(out.match(/^creature origin on 127\.0\.0\.1:(\d+) for https:\/\/box\.example\.ts\.net:8443/)[1]), out.match(/dream pictures: (.*)\n/)[1]];
   };
   const config = async (p) => {
-    const { da, painter } = JSON.parse((await request(p, { path: '/api/config' })).text);
+    const { da, painter: { choices: _, ...painter } } = JSON.parse((await request(p, { path: '/api/config' })).text);
     return [da, painter];
   };
   // With no DREAM_ART_PAINTER, the environment's default painter, on the shipped list, is on; DREAM_ART_PAINTER=off turns it off.
@@ -83,6 +85,12 @@ test('run from the command line, it refuses a localhost origin or no OPENROUTER_
   // A DREAM_ART_PAINTER not on the list: off, and the first lines say why.
   const [, offListPainter] = await start({ DREAM_ART_PAINTER: 'x/not-on-list' });
   assert.equal(offListPainter, 'off (not_listed: x/not-on-list)');
+  // A pick from the phone is a file on disk: a second origin started on the same pick reads it.
+  const [{ slug }] = pickable(SHIPPED_PAINTERS);
+  assert.equal((await request(port, write('POST', '/api/painter', JSON.stringify({ slug })))).status, 200);
+  const [againPort, againPainter] = await start({});
+  assert.equal(againPainter, slug);
+  assert.deepEqual(await config(againPort), [1, { source: 'picked', slug }]);
 });
 
 test('the guard: the right Host, and the origin\'s own Origin on every write and on any read that names one', () => {
@@ -100,23 +108,39 @@ test('the guard: the right Host, and the origin\'s own Origin on every write and
   }
 });
 
-test('the config answer has exactly the nine keys, with a nonzero updatedAt and the painter named without its shapes', () => {
+test('the config answer has exactly the nine keys, with a nonzero updatedAt and the painter named without its shapes, with the choices', () => {
   const choice = { source: 'picked', slug: 'x/p', painter: { model: 'x/p', shapes: {} } };
-  assert.deepEqual(configAnswer(1765500000000, choice), { ok: true, fast: CONFIG_SLUG, active: CONFIG_SLUG, dream: CONFIG_SLUG, fallback: CONFIG_SLUG, fe: 0, da: 1, painter: { source: 'picked', slug: 'x/p' }, updatedAt: 1765500000000 });
+  const choices = [{ slug: 'x/p' }, { slug: 'x/t', trial: true }];
+  assert.deepEqual(configAnswer(1765500000000, choice, choices), { ok: true, fast: CONFIG_SLUG, active: CONFIG_SLUG, dream: CONFIG_SLUG, fallback: CONFIG_SLUG, fe: 0, da: 1, painter: { source: 'picked', slug: 'x/p', choices }, updatedAt: 1765500000000 });
 });
 
-// The settings screen's dream painter line: the fork's own change to the upstream author's page, cut out of the page with
-// the page's own icons and escaping and run here, so a later copy of the page that drops it, or renames what it uses,
-// fails the bench tests.
-test('the settings screen has a dream painter line under the brain dial for every source and cause, and none when the origin sends no painter', () => {
+// The settings screen's dream painter row and picker: the fork's own change to the upstream author's page, cut out of the
+// page with the page's own icons, escaping and row maker and run here, with its line in the panel's click handler, so a
+// later copy of the page that drops either, or renames what they use, fails the bench tests.
+test('the settings screen has a dream painter row under the brain dial that opens into a picker, and none when the origin sends no painter', async (t) => {
   const page = fs.readFileSync(fileURLToPath(new URL('../app/v3/next.html', import.meta.url)), 'utf8');
   const [, block] = page.match(/\/\*DREAM-PAINTER\{\*\/([\s\S]*?)\/\*\}DREAM-PAINTER\*\//);
   const [icons] = page.match(/var IC=\{[\s\S]*?<\/svg>';\}/); // IC and px
   const [esc] = page.match(/function esc\(x\)\{[^\n]*\}/);
-  const { painterLine, painterRow } = new Function(`${icons}\n${esc}\n${block}; return { painterLine, painterRow };`)();
+  const [wRow] = page.match(/function wRow\(id,ic,tint,title,sub\)\{[\s\S]*?<\/button>'; \}/);
+  const W = {};
+  const win = {};
+  const posts = [];
+  let answer;
+  const fetch = async (url, init) => (posts.push([url, init.method, JSON.parse(init.body)]), typeof answer === 'function' ? answer(init) : answer);
+  const pending = new Set(); // the block's timers that have neither fired nor been cleared
+  const setTimer = (f, ms) => { const id = globalThis.setTimeout(() => (pending.delete(id), f()), ms); pending.add(id); return id; };
+  const clearTimer = (id) => (pending.delete(id), globalThis.clearTimeout(id));
+  const { painterLine, painterRow, painterTap } = new Function('W', 'window', 'fetch', 'renderBrainP', 'setTimeout', 'clearTimeout', `${icons}\n${esc}\n${wRow}\n${block}; return { painterLine, painterRow, painterTap };`)(W, win, fetch, () => {}, setTimer, clearTimer);
+  const settled = () => new Promise((r) => setImmediate(r));
   assert.ok(page.includes(`id="gbkCsDef">use default</button></div></div></div>';\n  }\n  h+=painterRow(window.orCfg&&window.orCfg.painter);`)); // right under the brain dial
-  assert.equal(painterLine({ source: 'picked', slug: 'x/p' }), 'x/p, picked on the computer');
-  assert.equal(painterLine({ source: 'default', slug: 'x/d' }), 'x/d: the fallback, because nothing is picked');
+  const click = page.match(/g\("gbkBBody"\)\.addEventListener\("click",function\(e\)\{\n([\s\S]*?)\n \}\);\n/)[1]; // the panel's click handler
+  assert.ok(click.includes(`\n if((x=c("[data-paint]"))){ painterTap(x.getAttribute("data-paint"),x.hasAttribute("data-go")); return; }`));
+
+  const choices = [{ slug: 'x/p' }, { slug: 'x/t', trial: true }];
+  assert.equal(painterLine({ source: 'picked', slug: 'x/p', choices }), 'x/p, picked');
+  assert.equal(painterLine({ source: 'picked', slug: 'x/t', choices }), 'x/t (trial), picked');
+  assert.equal(painterLine({ source: 'default', slug: 'x/d', choices }), 'x/d: the fallback, because nothing is picked');
   const causes = {
     env_off: 'no dream pictures: DREAM_ART_PAINTER is off',
     pick_off: 'no dream pictures: the pick is off',
@@ -127,10 +151,151 @@ test('the settings screen has a dream painter line under the brain dial for ever
   // Every cause painterFor gives has its own words on the page.
   const dreamArt = fs.readFileSync(fileURLToPath(new URL('./origin-dream-art.mjs', import.meta.url)), 'utf8');
   assert.deepEqual([...dreamArt.matchAll(/cause: '(\w+)'/g)].map((m) => m[1]).sort(), Object.keys(causes).sort());
-  const row = painterRow({ source: 'default', slug: 'x/<d>' });
-  assert.ok(row.includes('<svg'));
-  assert.ok(row.includes('<b>dream painter</b><small>x/&lt;d>: the fallback, because nothing is picked</small>'));
   assert.equal(painterRow(undefined), ''); // an origin that sends no painter: no row
+
+  // Closed, the row opens the way the brain dial's does, and says the pick is one for every device.
+  win.orCfg = { painter: { source: 'default', slug: 'x/<d>', choices } };
+  const closed = painterRow(win.orCfg.painter);
+  assert.ok(closed.includes('data-w="painter"'));
+  assert.ok(closed.includes('<b>dream painter</b><small>x/&lt;d>: the fallback, because nothing is picked<br>one pick for every device, not per phone like the brain dial</small>'));
+  assert.ok(!closed.includes('data-paint'));
+  // Open, one choice per painter the origin offers, the trial ones marked.
+  W.open = 'painter';
+  const buttons = (row) => [...row.matchAll(/data-paint="([^"]*)"( data-go="1")?[^>]*>([^<]*)</g)].map((m) => [m[1], !!m[2], m[3]]);
+  assert.deepEqual(buttons(painterRow(win.orCfg.painter)), [['x/p', false, 'x/p'], ['x/t', false, 'x/t \u00b7 trial']]);
+  // Only the picked painter is lit: the fallback painter is not, even when it is one of the choices.
+  const lit = (row) => [[...row.matchAll(/data-paint="([^"]*)" aria-pressed="true"/g)], [...row.matchAll(/data-paint="([^"]*)" aria-pressed="\w+" style="border-color:#37E0C8/g)]].map((ms) => ms.map((m) => m[1]));
+  assert.deepEqual(lit(painterRow({ source: 'default', slug: 'x/p', choices })), [[], []]);
+  assert.deepEqual(lit(painterRow({ source: 'picked', slug: 'x/p', choices })), [['x/p'], ['x/p']]);
+
+  // A plain painter: one tap, and the row redraws from the route's answer.
+  answer = { ok: true, json: async () => ({ source: 'picked', slug: 'x/p', choices }) };
+  painterTap('x/p', false);
+  await settled();
+  assert.deepEqual(posts, [['/api/painter', 'POST', { slug: 'x/p' }]]);
+  assert.equal(painterLine(win.orCfg.painter), 'x/p, picked');
+  // A trial painter: tap one arms it and sends nothing; cancel disarms; tap two, on the red button, picks it.
+  painterTap('x/t', false);
+  assert.deepEqual([W.rs, W.pa, posts.length], ['paint', 'x/t', 1]);
+  assert.deepEqual(buttons(painterRow(win.orCfg.painter)).slice(2), [['x/t', true, 'yes, paint with it'], ['', false, 'cancel']]);
+  painterTap('', false);
+  assert.deepEqual([W.rs, buttons(painterRow(win.orCfg.painter)).length], ['', 2]);
+  painterTap('x/t', false);
+  answer = { ok: true, json: async () => ({ source: 'picked', slug: 'x/t', choices }) };
+  painterTap('x/t', true);
+  await settled();
+  assert.deepEqual(posts.at(-1), ['/api/painter', 'POST', { slug: 'x/t' }]);
+  assert.deepEqual([W.rs, painterLine(win.orCfg.painter)], ['', 'x/t (trial), picked']);
+  // A refused pick keeps the row as it was and says so.
+  answer = { ok: false, status: 400, json: async () => ({ error: 'not_a_painter' }) };
+  painterTap('x/p', false);
+  await settled();
+  assert.equal(win.orCfg.painter.slug, 'x/t');
+  assert.ok(painterRow(win.orCfg.painter).includes("couldn't save that, try again"));
+  // Arming a trial painter, and cancel, each clear the note.
+  painterTap('x/t', false);
+  assert.ok(!painterRow(win.orCfg.painter).includes("couldn't save that"));
+  painterTap('', false);
+  painterTap('x/p', false);
+  await settled();
+  assert.ok(painterRow(win.orCfg.painter).includes("couldn't save that"));
+  painterTap('', false);
+  assert.ok(!painterRow(win.orCfg.painter).includes("couldn't save that"));
+  painterTap('x/p', false);
+  await settled();
+  answer = { ok: true, json: async () => ({ source: 'picked', slug: 'x/p', choices }) };
+  painterTap('x/p', false);
+  await settled();
+  assert.ok(!painterRow(win.orCfg.painter).includes("couldn't save that")); // the next pick that goes through clears it
+  // One pick in flight at a time: a tap while one is on its way sends nothing, so the row draws the pick file's last write.
+  const sent = posts.length;
+  let answerFirst;
+  answer = new Promise((r) => (answerFirst = r));
+  painterTap('x/q', false);
+  painterTap('x/p', false); // dropped: x/q is still on its way
+  answerFirst({ ok: true, json: async () => ({ source: 'picked', slug: 'x/q', choices }) });
+  await settled();
+  assert.deepEqual([posts.length - sent, win.orCfg.painter.slug, W.note], [1, 'x/q', '']);
+  answer = { ok: false, status: 400 };
+  painterTap('x/p', false); // answered, so the next tap goes out
+  await settled();
+  painterTap('x/p', false); // and after a refusal too
+  await settled();
+  assert.equal(posts.length - sent, 3);
+  // A pick whose answer never comes is dropped after 20 s, as the Move-me flow's POSTs are: the note shows and the next tap goes out.
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  answer = { ok: true, json: async () => ({ source: 'picked', slug: 'x/q', choices }) };
+  painterTap('x/q', false);
+  await settled();
+  answer = (init) => new Promise((_, no) => init.signal?.addEventListener('abort', () => no(new Error('aborted'))));
+  painterTap('x/p', false);
+  t.mock.timers.tick(19999);
+  await settled();
+  painterTap('x/t', true); // still waiting: dropped
+  assert.deepEqual([posts.length - sent, W.note], [5, '']);
+  t.mock.timers.tick(1);
+  await settled();
+  assert.deepEqual([posts.length - sent, win.orCfg.painter.slug, W.note], [5, 'x/q', 'paint']);
+  answer = { ok: true, json: async () => ({ source: 'picked', slug: 'x/p', choices }) };
+  painterTap('x/p', false);
+  await settled();
+  assert.deepEqual([posts.length - sent, win.orCfg.painter.slug, W.note], [6, 'x/p', '']);
+  assert.equal(pending.size, 0); // every pick, answered or refused, leaves no 20 s timer behind
+  // A browser with no AbortController: the pick goes out with no signal and no timer, and its answer frees the picker.
+  const sentBare = [];
+  const fetchBare = async (url, init) => (sentBare.push(init), { ok: true, json: async () => ({ source: 'picked', slug: 'x/p', choices }) });
+  const tapBare = new Function('W', 'window', 'fetch', 'renderBrainP', 'setTimeout', 'clearTimeout', 'AbortController', `${icons}\n${esc}\n${wRow}\n${block}; return painterTap;`)({}, { orCfg: { painter: { source: 'default', slug: 'x/d', choices } } }, fetchBare, () => {}, setTimer, clearTimer, undefined);
+  tapBare('x/p', false);
+  assert.deepEqual([sentBare.length, sentBare[0].signal, pending.size], [1, undefined, 0]);
+  await settled();
+  tapBare('x/p', false);
+  assert.equal(sentBare.length, 2);
+  // An origin from before the picker (no `choices`), as between a deploy's fast-forward and its restart: the row, nothing to pick.
+  assert.ok(painterRow({ source: 'picked', slug: 'x/p' }).includes('<small>x/p, picked<br>'));
+  assert.deepEqual(buttons(painterRow({ source: 'picked', slug: 'x/p' })), []);
+});
+
+test('a pick from the phone: a probed painter on the server\'s list is written and answered as the config names it; anything else is refused and the pick file is left byte for byte', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'origin-pick-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const pickFile = path.join(dir, 'origin-painter-pick');
+  const painters = {
+    'x/p': { shapes: {}, probed: { shapes: {} } },
+    'x/t': { trial: true, shapes: {}, probed: { trial: true, shapes: {} } },
+    'x/u': { shapes: {} },
+  };
+  let env = {};
+  const { port } = await start(t, { painters, pickFile, choosePainter: () => painterFor(env, painters, pickFile) });
+  const choices = [{ slug: 'x/p' }, { slug: 'x/t', trial: true }];
+  const pick = (body, headers, method = 'POST') => request(port, write(method, '/api/painter', body, headers));
+  const answered = async (res) => [res.status, JSON.parse(res.text)];
+
+  assert.deepEqual(await answered(await pick('{"slug":"x/t"}')), [200, { source: 'picked', slug: 'x/t', choices }]);
+  assert.equal(fs.readFileSync(pickFile, 'utf8'), 'x/t\n');
+  assert.deepEqual(JSON.parse((await request(port, { path: '/api/config' })).text).painter, { source: 'picked', slug: 'x/t', choices });
+
+  const before = fs.readFileSync(pickFile);
+  const refusals = [
+    ['an unknown slug', '{"slug":"x/nope"}', 400],
+    ['a painter with no passing probe', '{"slug":"x/u"}', 400],
+    ['off', '{"slug":"off"}', 400],
+    ['empty', '', 400],
+    ['constructor', '{"slug":"constructor"}', 400],
+    ['__proto__', '{"slug":"__proto__"}', 400],
+    ['not JSON', 'x/p', 400],
+    ['a body over the cap', JSON.stringify({ slug: 'x/p', pad: 'p'.repeat(CAPS.painter) }), 413],
+    ['no Origin', '{"slug":"x/p"}', 403, { origin: undefined }],
+    ['a GET, which the guard lets through with no Origin', '{"slug":"x/p"}', 501, { origin: undefined }, 'GET'],
+  ];
+  for (const [what, body, status, headers, method] of refusals) {
+    assert.equal((await pick(body, headers, method)).status, status, what);
+    assert.deepEqual(fs.readFileSync(pickFile), before, what);
+  }
+
+  // With DREAM_ART_PAINTER=off the pick is saved, and the answer says pictures are off.
+  env = { DREAM_ART_PAINTER: 'off' };
+  assert.deepEqual(await answered(await pick('{"slug":"x/p"}')), [200, { source: 'none', cause: 'env_off', choices }]);
+  assert.equal(fs.readFileSync(pickFile, 'utf8'), 'x/p\n');
 });
 
 async function start(t, more = {}) {
