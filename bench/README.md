@@ -995,7 +995,8 @@ match the page it serves.
     - Settings → brain lists this origin's models, and "use default" reads Gemini 3.8 Flash (look, don't pick);
     - the same soul and name, a spoken turn, the sound ear, hearing, and a face the creature knew;
     - the body connects without pairing;
-    - the store holds exactly one creature more than in step 2, and its folder grows on later turns;
+    - the store holds exactly one creature more than in step 2 (on a second move, the same number if the first move
+      already made its folder), and its folder grows on later turns;
     - add the home-screen icon from the bookmark, open the creature from it, and have it know a face again: that
       shows the icon kept `?vmcompare=same`.
 11. Move the file off the phone (below).
@@ -1013,8 +1014,9 @@ browser drops growbot.dev's.
 **The rollback.** Close every tab of this origin and block JavaScript for its address. Open it once: no creature may
 show. Then allow growbot.dev again and open it. The creature is back as it was at the export. Everything it learned
 here since stays behind: faces, pictures, the soul's growth, calibration. Never allow both at once: two pages with
-one body id both drive the body. A second move starts from step 1, and allows this origin again only once growbot.dev
-is blocked.
+one body id both drive the body. Move the file off the phone now, its trash included (above): a second move would
+import it with every line `ok`. A second move starts from step 1, and allows this origin again only once growbot.dev is
+blocked.
 
 **Retired on day 14**, with the file: delete `bench/move/`, `bench/move.test.mjs`, their paragraph under
 [Tests](#tests), and this section except the fence and the rollback, which hold for as long as growbot.dev's copy is
