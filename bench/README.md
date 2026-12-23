@@ -997,18 +997,23 @@ match the page it serves.
 6. **The fence.** In the phone's Chrome, Settings → Site settings → JavaScript, block `growbot.dev`, the address read in
    step 2. Close every growbot.dev tab: one already open keeps running behind the block. Then open
    `https://growbot.dev/`: it must be a dark screen with empty boxes and no creature. If the creature shows, it ran and
-   the file is out of date: export again. Remove growbot.dev's home-screen icon, and never clear its data: that copy is
-   the rollback.
+   the file is out of date: export again. Close that tab too. Remove growbot.dev's home-screen icon, and never clear its
+   data, even if removing the icon offers to: that copy is the rollback.
 7. Close every tab of this origin and clear its site data in Chrome's site settings: only the address that ends in
    `:8443`. Look at what Chrome lists before clearing: it may group that address with the other pages on this host, and
    clear them together (not checked on a phone). If `:8443` is not listed alone, clear nothing there. Open
    `https://<machine>.<tailnet>.ts.net:8443/v3/soul.js`, never `/` or `/move`, which start a creature, and inspect it.
-   If nothing was cleared, type `localStorage.clear(); indexedDB.deleteDatabase('gb_vismem')` in its console, which
-   empties this address alone.
+   If nothing was cleared, paste this into its console. It empties the address that ends in `:8443`. On any other it
+   erases nothing and answers `STOP: this is` with the address: close that inspector and inspect the right tab.
+
+   ```js
+   location.port === '8443' ? (localStorage.clear(), indexedDB.deleteDatabase('gb_vismem')) : `STOP: this is ${location.host}`
+   ```
 8. Paste what `node bench/move/paste.mjs import ~/growbot-bench` prints. Tap the file button on the phone and pick
-   the file. It stops if the address is not empty, the file does not match its own hashes, or no picture is under the
-   creature's own tag. Read when the file was made, what it will write, what it holds back and the brain pick, which
-   it keeps only when `origin-brain-map.json` lists it. Type `go()`. Every line must say `ok`.
+   the file. It stops if the address does not end in `:8443` or is not empty, the file does not match its own hashes,
+   or no picture is under the creature's own tag. Read when the file was made, what it will write, what it holds back
+   and the brain pick, which it keeps only when `origin-brain-map.json` lists it. Type `go()`. Every line must say
+   `ok`.
 9. Close that tab and open the bookmark: this origin's address with the ending from step 4. Do not press pair.
    `?vmcompare=same` is what keeps picture memory working (above).
 10. Check, and go back (below) if one fails and cannot be put right here:

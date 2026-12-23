@@ -91,12 +91,13 @@ async function pictures(rows, open = vmOpen) {
 const ROWS = { refs: [row(SID, 'r1'), row(SID, 'r2'), row('older', 'r3')], meta: [row(SID, 'r1')], runs: [] };
 
 // Runs a snippet in a stand-in page. `lines` is what it printed; `error` is what it stopped on.
-async function run(which, { keys = {}, indexedDB, live = ROOT, storage = fakeStorage(keys), bld = '5JmzhCaJ7ask', window = {} }) {
+async function run(which, { keys = {}, indexedDB, live = ROOT, storage = fakeStorage(keys), bld = '5JmzhCaJ7ask', window = {}, host = 'box.example.ts.net:8443' }) {
   const page = { lines: [], storage, indexedDB: indexedDB ?? fakeIndexedDb(), window, element: { style: {}, click() { page.saved = this.download; } } };
   const args = {
     localStorage: storage,
     indexedDB: page.indexedDB,
     window: page.window,
+    location: { host, port: host.split(':')[1] ?? '' },
     console: { log: (line) => page.lines.push(line) },
     document: { createElement: () => page.element, body: { prepend: (element) => { page.shown = element; } } },
     URL: { createObjectURL: (blob) => { page.blob = blob; } },
@@ -303,7 +304,7 @@ test('a key or row the browser did not keep reads back as FAIL', async () => {
   await page.window.go();
   const failed = page.lines.filter((line) => line.startsWith('FAIL'));
   assert.deepEqual(failed, ['FAIL gb_vol', 'FAIL pb2_soul', 'FAIL refs count', 'FAIL refs owners', 'FAIL refs sha256']);
-  assert.equal(page.lines.at(-1), '5 FAILED: clear the site and import again');
+  assert.equal(page.lines.at(-1), '5 FAILED: do step 7 again, then import again');
 });
 
 test('the manifest compare names each key and store figure that differs', async () => {
@@ -313,6 +314,11 @@ test('the manifest compare names each key and store figure that differs', async 
   assert.deepEqual(await wrong({ ...data, keys: { a: '9', c: '3' } }), ['a', 'b', 'c']);
   assert.deepEqual(await wrong({ ...data, rows: { ...ROWS, meta: [] } }), ['meta count', 'meta owners', 'meta sha256']);
   assert.deepEqual(await wrong({ ...data, rows: { ...ROWS, meta: [row(SID, 'r9')] } }), ['meta sha256']);
+});
+
+test('the import pasted into growbot.dev stops on the address, with no word about clearing it', async () => {
+  const page = await run('import', { host: 'growbot.dev', keys: { pb2_sid: SID } });
+  assert.equal(page.error, 'STOP: this is growbot.dev, not the address that ends in :8443');
 });
 
 test('the import refuses a used address, a changed file, and pictures under another tag', async () => {
