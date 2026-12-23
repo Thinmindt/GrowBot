@@ -965,8 +965,9 @@ match the page it serves.
    prints nothing and `node --test bench/move.test.mjs` passes. If the diff prints anything, check out the merge
    commit of pull request 23 instead, which `git log --merges --oneline --grep '#23 '` prints; do not deploy. The
    commit that merged the move itself lacks that pull request's checks.
-2. Read the creature's address in Chrome's address bar. It must be `growbot.dev`: `www.growbot.dev` keeps a storage of
-   its own, so if it says that, stop and ask. Write down:
+2. With the creature open, tap Chrome's address bar and read the whole address: Chrome may hide a `www.` until then (not
+   checked on a phone; if in doubt, inspect that tab as in step 3 and type `location.host`). It must be `growbot.dev`.
+   `www.growbot.dev` keeps a storage of its own, so if it says that, stop and ask. Write down:
    - on growbot.dev, "brain now" and "use default" from Settings → brain;
    - there too, whether cloud notes are on or off, from Settings → Advanced;
    - the dream painter, `cat ~/growbot-bench/bench/origin-painter-pick`;
@@ -979,10 +980,20 @@ match the page it serves.
 4. Paste what `node bench/move/paste.mjs export ~/growbot-bench` prints into the console. (Chrome may ask for
    `allow pasting` first.) It stops, and there is no `go()`, if picture memory is not as `app/` makes it, if a picture's
    row holds a value the file would change (binary data, a date), or if a key that crosses repeats a credential or a
-   code; the creature then stays on growbot.dev until the tools change. Read the build, the bookmark's ending and,
-   last, the unknown keys, which stay behind: if a name looks like something the creature learned, stop and ask.
-5. If it says `DECIDE FIRST`, there is no `go()` and no file: settle that on growbot.dev, close its tabs, and start
-   again from step 3. If not, type `go()`. The file, `sprout-move-<date>.json`, is in the phone's Downloads.
+   code; the creature then stays on growbot.dev until the tools change. Read:
+   - under `refs`, a line marked `(Sprout)`. Without one the creature has no picture of its own, and the import refuses
+     the file: have it remember a face on growbot.dev, close its tabs, and start again from step 3;
+   - the build and the bookmark's ending;
+   - last, the unknown keys, which stay behind: if a name looks like something the creature learned, stop and ask.
+5. If it says `DECIDE FIRST`, there is no `go()` and no file. Open growbot.dev, settle it as below, close its tabs, and
+   start again from step 3.
+   - A local brain: Brain → Settings → "your own key" → "open the key panel", then ✕ CLEAR on the "your own server"
+     card. "use GrowBot's brain for now" is not enough: it keeps the server's address.
+   - An earlier creature's pictures: opening growbot.dev normally finishes deleting them. Look in Brain → My thoughts →
+     "Visual memories". Press "Forget all" there only while it says "Previous creature's references are held": after
+     that it deletes this creature's own.
+
+   If it does not say `DECIDE FIRST`, type `go()`. The file, `sprout-move-<date>.json`, is in the phone's Downloads.
 6. **The fence.** In the phone's Chrome, Settings → Site settings → JavaScript, block `growbot.dev`, the address read in
    step 2. Close every growbot.dev tab: one already open keeps running behind the block. Then open
    `https://growbot.dev/`: it must be a dark screen with empty boxes and no creature. If the creature shows, it ran and
@@ -990,8 +1001,10 @@ match the page it serves.
    the rollback.
 7. Close every tab of this origin and clear its site data in Chrome's site settings: only the address that ends in
    `:8443`. Look at what Chrome lists before clearing: it may group that address with the other pages on this host, and
-   clear them together (not checked on a phone). Open `https://<machine>.<tailnet>.ts.net:8443/v3/soul.js`, never `/`
-   or `/move`, which start a creature, and inspect it.
+   clear them together (not checked on a phone). If `:8443` is not listed alone, clear nothing there. Open
+   `https://<machine>.<tailnet>.ts.net:8443/v3/soul.js`, never `/` or `/move`, which start a creature, and inspect it.
+   If nothing was cleared, type `localStorage.clear(); indexedDB.deleteDatabase('gb_vismem')` in its console, which
+   empties this address alone.
 8. Paste what `node bench/move/paste.mjs import ~/growbot-bench` prints. Tap the file button on the phone and pick
    the file. It stops if the address is not empty, the file does not match its own hashes, or no picture is under the
    creature's own tag. Read when the file was made, what it will write, what it holds back and the brain pick, which
@@ -1021,7 +1034,8 @@ guessed from its hash. Delete the file 14 days after the move; until then it is 
 browser drops growbot.dev's.
 
 **The rollback.** Close every tab of this origin and block JavaScript for its address, only the one that ends in
-`:8443` (look at what Chrome lists first, as in step 7). Open it once: no creature may show. Then allow growbot.dev
+`:8443` (look at what Chrome lists first, as in step 7; if it is not listed alone, stop and ask, with growbot.dev still
+blocked). Open it once: no creature may show. Then allow growbot.dev
 again and open it. The creature is back as it was at the export. Everything it learned here since stays behind: faces,
 pictures, the soul's growth, calibration. Never allow both at once: two pages with one body id both drive the body.
 Move the file off the phone now, its trash included (above): a second move would import it with every line `ok`. A
