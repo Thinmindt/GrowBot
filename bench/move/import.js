@@ -5,6 +5,7 @@ if (localStorage.length > 0) stop('this address already has stored keys: clear t
 if ((await indexedDB.databases()).some((db) => db.name === 'gb_vismem')) stop('gb_vismem already exists here: clear the site, then paste this again');
 
 async function load(file) {
+  window.go = undefined; // of a file picked before this one
   const { keys, rows, manifest } = JSON.parse(await file.text());
   const described = await describe({ keys, rows });
   const wrong = compare(described, manifest).filter(([, same]) => !same);
