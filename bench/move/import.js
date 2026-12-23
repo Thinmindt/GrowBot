@@ -1,10 +1,12 @@
 // The import, for the console of a static page on the creature origin, never / or /move, which start a creature. It
 // asks for the file and prints what it would write; go() then writes it and reads it back. paste.mjs puts ALLOWED,
 // BRAIN_MAP and rules.mjs above it.
-if (localStorage.length > 0) stop('this address already has stored keys: clear the site, then paste this again');
-if ((await indexedDB.databases()).some((db) => db.name === 'gb_vismem')) stop('gb_vismem already exists here: clear the site, then paste this again');
+if (location.port !== '8443') stop(`this is ${location.host}, not the address that ends in :8443`);
+if (localStorage.length > 0) stop('this address already has stored keys: do step 7 again, then paste this again');
+if ((await indexedDB.databases()).some((db) => db.name === 'gb_vismem')) stop('gb_vismem already exists here: do step 7 again, then paste this again');
 
 async function load(file) {
+  window.go = undefined; // of a file picked before this one
   const { keys, rows, manifest } = JSON.parse(await file.text());
   const described = await describe({ keys, rows });
   const wrong = compare(described, manifest).filter(([, same]) => !same);
@@ -46,7 +48,7 @@ async function load(file) {
     const checks = compare(found, await describe({ keys: write, rows }));
     for (const [what, same] of checks) console.log(`${same ? 'ok  ' : 'FAIL'} ${await shown(what)}`);
     const failed = checks.filter(([, same]) => !same).length;
-    console.log(failed ? `${failed} FAILED: clear the site and import again` : `all ${checks.length} checks ok`);
+    console.log(failed ? `${failed} FAILED: do step 7 again, then import again` : `all ${checks.length} checks ok`);
   };
   console.log(`Nothing is written yet. go() writes ${Object.keys(write).length} keys and every row, then reads them back.`);
 }

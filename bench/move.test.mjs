@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { allowlist } from './move/allowlist.mjs';
 import { snippet } from './move/paste.mjs';
-import { bookmarkQuery, compare, describe, namespace } from './move/rules.mjs';
+import { bookmarkQuery, compare, describe, namespace, survivesJson } from './move/rules.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const MEMORY = fs.readFileSync(path.join(ROOT, 'app/v3/visual-memory.js'), 'utf8');
@@ -91,12 +91,13 @@ async function pictures(rows, open = vmOpen) {
 const ROWS = { refs: [row(SID, 'r1'), row(SID, 'r2'), row('older', 'r3')], meta: [row(SID, 'r1')], runs: [] };
 
 // Runs a snippet in a stand-in page. `lines` is what it printed; `error` is what it stopped on.
-async function run(which, { keys = {}, indexedDB, live = ROOT, storage = fakeStorage(keys), bld = '5JmzhCaJ7ask' }) {
-  const page = { lines: [], storage, indexedDB: indexedDB ?? fakeIndexedDb(), window: {}, element: { style: {}, click() { page.saved = this.download; } } };
+async function run(which, { keys = {}, indexedDB, live = ROOT, storage = fakeStorage(keys), bld = '5JmzhCaJ7ask', window = {}, host = 'box.example.ts.net:8443' }) {
+  const page = { lines: [], storage, indexedDB: indexedDB ?? fakeIndexedDb(), window, element: { style: {}, click() { page.saved = this.download; } } };
   const args = {
     localStorage: storage,
     indexedDB: page.indexedDB,
     window: page.window,
+    location: { host, port: host.split(':')[1] ?? '' },
     console: { log: (line) => page.lines.push(line) },
     document: { createElement: () => page.element, body: { prepend: (element) => { page.shown = element; } } },
     URL: { createObjectURL: (blob) => { page.blob = blob; } },
@@ -151,7 +152,7 @@ test('pin: allowlist.json is what app/ names today, and no snippet is made for a
 
 test('credentials, redeem codes, the watch link and the credits lane never reach the file, and no value is printed', async () => {
   const kinds = {
-    credential: ['pb_byok', 'pb_llm_key', 'gb_dream_orkey', 'gb_fish_api', 'pb_device', 'pb_did', 'gb_travel_cards_v1'],
+    credential: ['pb_byok', 'gb_dream_orkey', 'gb_fish_api', 'pb_device', 'pb_did', 'gb_travel_cards_v1'],
     'redeem code': ['gb_pending_code', 'gb_fm_code', 'gb_fm'],
     'watch link': ['gb_nx_watch'],
     'credits lane': ['pb_energy_out', 'pb_lb_wall', 'gb_wall_t', 'gb_wall_g', 'gb_free_pick', 'gb_free_why', 'gb_seen_g'],
@@ -201,6 +202,25 @@ test('the export stops when a key or picture that crosses repeats a credential o
   await exported({ pb2_sid: SID, gb_walk_id: body_id, gb_travel_cards_v1: JSON.stringify([{ body_id }]) });
 });
 
+test('the export stops on a picture value the file would change, and names its store and field, not the value', async () => {
+  const cases = [
+    [{ refs: [row(SID, 'r1'), { ...row(SID, 'r2'), views: [{ j: new Uint8Array([71, 72]), t: 5 }] }] }, "a refs row's views"],
+    [{ refs: [row(SID, 'r1')], meta: [{ ...row(SID, 'r1'), t: new Date(71) }] }, "a meta row's t"],
+  ];
+  for (const [rows, where] of cases) {
+    const page = await run('export', { keys: { pb2_sid: SID }, indexedDB: await pictures(rows) });
+    assert.equal(page.error, `STOP: ${where} holds a value the file would change`);
+    assert.equal(page.window.go, undefined);
+  }
+});
+
+test('a value survives the file only if JSON gives it back as it was; a field left undefined does', () => {
+  for (const value of ['a', '', 3, 0, true, null, [1, ['b']], { a: undefined, b: { c: 'd' } }]) assert.ok(survivesJson(value));
+  for (const value of [new Date(0), new Uint8Array(2), new Map(), 1n, NaN, Infinity, -0, [undefined], new Array(1), { a: [{ b: NaN }] }]) {
+    assert.ok(!survivesJson(value), String(value));
+  }
+});
+
 test('an unknown key and a pending erase are reported and left behind; the reported keys are named and written', async () => {
   const reported = { gb_brain_bak: '1', gb_brain_drop: '2', gb_fastear: '3', gb_gu_off: '4', gb_upreflex: '5', gb_nx_log: '6' };
   const page = await exported({ ...reported, pb2_sid: SID, pb2_erase: 'pending', gb_from_a_newer_build: 'x', gb_stt: 'groq' });
@@ -211,6 +231,15 @@ test('an unknown key and a pending erase are reported and left behind; the repor
   for (const name of Object.keys(reported)) has(page.lines, new RegExp(`^reported +${name} `));
   const there = await imported(page.text);
   for (const name of Object.keys(reported)) has(there.lines, new RegExp(`^reported +${name}$`));
+});
+
+test('the dry run ends with the unknown keys again, by name and counted, or says 0', async () => {
+  const last = async (keys, n) => (await run('export', { keys: { pb2_sid: SID, ...keys }, indexedDB: await pictures(ROWS) })).lines.slice(-n - 1, -1);
+  assert.deepEqual(await last({}, 1), ['unknown keys, left behind: 0']);
+  const [count, ...names] = await last({ gb_newer: 'value-1', 'gb_newest:value-2': 'value-3' }, 3);
+  assert.equal(count, 'unknown keys, left behind: 2');
+  assert.equal(names[0], '  gb_newer');
+  assert.match(names[1], /^  gb_newest:#[0-9a-f]{8}$/);
 });
 
 test('the export stops unless picture memory is exactly gb_vismem 2 with its three stores', async () => {
@@ -275,7 +304,7 @@ test('a key or row the browser did not keep reads back as FAIL', async () => {
   await page.window.go();
   const failed = page.lines.filter((line) => line.startsWith('FAIL'));
   assert.deepEqual(failed, ['FAIL gb_vol', 'FAIL pb2_soul', 'FAIL refs count', 'FAIL refs owners', 'FAIL refs sha256']);
-  assert.equal(page.lines.at(-1), '5 FAILED: clear the site and import again');
+  assert.equal(page.lines.at(-1), '5 FAILED: do step 7 again, then import again');
 });
 
 test('the manifest compare names each key and store figure that differs', async () => {
@@ -285,6 +314,11 @@ test('the manifest compare names each key and store figure that differs', async 
   assert.deepEqual(await wrong({ ...data, keys: { a: '9', c: '3' } }), ['a', 'b', 'c']);
   assert.deepEqual(await wrong({ ...data, rows: { ...ROWS, meta: [] } }), ['meta count', 'meta owners', 'meta sha256']);
   assert.deepEqual(await wrong({ ...data, rows: { ...ROWS, meta: [row(SID, 'r9')] } }), ['meta sha256']);
+});
+
+test('the import pasted into growbot.dev stops on the address, with no word about clearing it', async () => {
+  const page = await run('import', { host: 'growbot.dev', keys: { pb2_sid: SID } });
+  assert.equal(page.error, 'STOP: this is growbot.dev, not the address that ends in :8443');
 });
 
 test('the import refuses a used address, a changed file, and pictures under another tag', async () => {
@@ -299,14 +333,41 @@ test('the import refuses a used address, a changed file, and pictures under anot
   assert.deepEqual([changed.window.go, page.window.go], [undefined, undefined]);
 });
 
-test("a pending picture delete for Sprout, or any local brain key, is said at the export and stops the import", async () => {
+test('a pending picture delete for Sprout, or any local brain key, leaves the export with no go()', async () => {
   for (const name of [`gb_vismem_replace/${SID}`, 'pb_llm_url', 'pb_llm_key']) {
-    const page = await exported({ pb2_sid: SID, [name]: '1' });
+    const page = await run('export', { keys: { pb2_sid: SID, [name]: 'made-up-value' }, indexedDB: await pictures(ROWS) });
     has(page.lines, /^DECIDE FIRST/);
-    assert.match((await imported(page.text)).error, /decide first/);
+    assert.doesNotMatch(page.lines.join(), /made-up-value/);
+    assert.equal(page.error, 'STOP: settle that on growbot.dev, then start the export again');
+    assert.deepEqual([page.window.go, page.blob], [undefined, undefined]);
   }
-  const { text } = await exported({ pb2_sid: SID, 'gb_vismem_replace/older': '1' });
-  assert.equal((await imported(text)).error, null);
+  await exported({ pb2_sid: SID, 'gb_vismem_replace/older': '1' });
+});
+
+test('the import refuses a file whose manifest holds an open decision', async () => {
+  const file = JSON.parse((await exported({ pb2_sid: SID })).text);
+  file.manifest.decisions = ['a local brain'];
+  const page = await imported(JSON.stringify(file));
+  assert.match(page.error, /decide first.*: a local brain$/);
+  assert.equal(page.window.go, undefined);
+});
+
+test('an earlier go() is gone after either snippet is pasted again, and after a refused file', async () => {
+  const { text, window } = await exported({ pb2_sid: SID });
+  assert.match((await run('export', { window })).error, /expected one database/);
+  assert.equal(window.go, undefined);
+
+  const page = await imported(text);
+  assert.equal(typeof page.window.go, 'function');
+  page.shown.files = [new Blob([text.replace(SID, 'changed')])];
+  await assert.rejects(page.shown.onchange(), /does not match its own manifest/);
+  assert.equal(page.window.go, undefined);
+
+  page.shown.files = [new Blob([text])];
+  await page.shown.onchange();
+  assert.equal(typeof page.window.go, 'function');
+  await run('import', { window: page.window });
+  assert.equal(page.window.go, undefined);
 });
 
 test("the import holds back a key its own list does not name, from a file made with another list", async () => {

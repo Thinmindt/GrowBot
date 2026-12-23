@@ -55,7 +55,7 @@ export function namespace(get) {
   return gen ? `${base}~${gen}` : base;
 }
 
-// What the import stops on until the operator has settled it on growbot.dev and exported again.
+// What the operator settles on growbot.dev before the export will save a file, and the import refuses in one.
 export function decisions(names, ns) {
   const open = [];
   if (names.includes(`gb_vismem_replace/${ns}`)) open.push("an earlier creature's pictures wait to be deleted under Sprout's own tag");
@@ -69,6 +69,17 @@ export const originLists = (slug, brainMap) => Object.hasOwn(brainMap, slug);
 export function bookmarkQuery(get) {
   const getUp = get('gb_gufleet') === '1' && get('gb_gu_off') !== '1' && get('gb_upreflex') !== '0';
   return `?vmcompare=same${getUp ? '&getupauto=1&getupreflex=1' : ''}`;
+}
+
+// Whether JSON gives a value back as it was. The file and its hashes are JSON, so they cannot show a value it changes,
+// such as binary data or a date. A field left undefined is only left out.
+export function survivesJson(value) {
+  if (Array.isArray(value)) return Object.keys(value).length === value.length && value.every(survivesJson);
+  if (Object.prototype.toString.call(value) === '[object Object]') {
+    return Object.values(value).every((field) => field === undefined || survivesJson(field));
+  }
+  if (typeof value === 'number') return Number.isFinite(value) && !Object.is(value, -0);
+  return value === null || typeof value === 'string' || typeof value === 'boolean';
 }
 
 // Of the value as JSON, which keeps a string cut through an emoji apart from any other.

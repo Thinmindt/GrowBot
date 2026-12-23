@@ -17,6 +17,7 @@ export function snippet(which, live) {
   }
   const brainMap = JSON.parse(fs.readFileSync(path.join(live, 'bench', 'origin-brain-map.json'), 'utf8'));
   return `(async () => {
+window.go = undefined; // an earlier paste's
 const ALLOWED = ${JSON.stringify(list)};
 const BRAIN_MAP = ${JSON.stringify(brainMap)};
 ${read('./rules.mjs').replace(/^export /gm, '')}
