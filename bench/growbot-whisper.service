@@ -7,8 +7,8 @@ StopWhenUnneeded=yes
 [Service]
 WorkingDirectory=%h/growbot-bench
 Environment=NANOCLAW_DIR=%h/nanoclaw HOLD_COPY=%S/growbot-whisper-gpu-hold
-# Without this, whisper's voice detection goes from about 25 ms a clip to about 780 ms after a few calls,
-# and stays there until whisper restarts.
+# Without this, whisper's voice detection goes from about 25 ms a clip to about 780 ms within
+# about 20 calls, and stays there until whisper restarts.
 Environment=OMP_THREAD_LIMIT=1
 # A failure to set the hold is logged ("-") and whisper starts anyway.
 ExecStartPre=-/usr/bin/node bench/whisper-hold.mjs take
