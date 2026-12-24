@@ -115,7 +115,7 @@ export function painterAnswer({ painter, ...named }, choices) {
 // row (`fallback` is the brain's). Never `raw` (redaction off on any origin), `bld` (build reloads),
 // `wall`, `fishwa` or `fellBack`.
 export function configAnswer(updatedAt, choice, choices) {
-  return { ok: true, fast: CONFIG_SLUG, active: CONFIG_SLUG, dream: CONFIG_SLUG, fallback: CONFIG_SLUG, fe: 0, da: choice.painter ? 1 : 0, painter: painterAnswer(choice, choices), updatedAt };
+  return { ok: true, fast: CONFIG_SLUG, active: CONFIG_SLUG, dream: CONFIG_SLUG, fallback: CONFIG_SLUG, fe: 2, da: choice.painter ? 1 : 0, painter: painterAnswer(choice, choices), updatedAt };
 }
 
 function sendText(res, status, text) {
@@ -179,8 +179,9 @@ async function serveStatic(res, pathname, opts) {
 
 // Hearing: the page's form goes to whisper as it came, multipart boundary and all; nothing else
 // of the request goes with it. Any failure is 503, never 429 (which parks the ear for two minutes).
-// When the phone gives up (its 8 s leash), the call to whisper is dropped. Whether whisper then
-// stops the clip it is on is for the day-1 run to show.
+// When the phone gives up (its 8 s leash) or drops an early call, the call to whisper is dropped too,
+// and whisper stops that clip after its voice detection: with whisper loaded, the next one took no
+// longer than usual (under 0.3 s, 2026-12-24).
 async function hear(res, form, contentType, whisperUrl) {
   const ctl = new AbortController();
   res.on('close', () => ctl.abort());
