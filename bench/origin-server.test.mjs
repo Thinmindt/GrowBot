@@ -111,7 +111,15 @@ test('the guard: the right Host, and the origin\'s own Origin on every write and
 test('the config answer has exactly the nine keys, with a nonzero updatedAt and the painter named without its shapes, with the choices', () => {
   const choice = { source: 'picked', slug: 'x/p', painter: { model: 'x/p', shapes: {} } };
   const choices = [{ slug: 'x/p' }, { slug: 'x/t', trial: true }];
-  assert.deepEqual(configAnswer(1765500000000, choice, choices), { ok: true, fast: CONFIG_SLUG, active: CONFIG_SLUG, dream: CONFIG_SLUG, fallback: CONFIG_SLUG, fe: 0, da: 1, painter: { source: 'picked', slug: 'x/p', choices }, updatedAt: 1765500000000 });
+  assert.deepEqual(configAnswer(1765500000000, choice, choices), { ok: true, fast: CONFIG_SLUG, active: CONFIG_SLUG, dream: CONFIG_SLUG, fallback: CONFIG_SLUG, fe: 2, da: 1, painter: { source: 'picked', slug: 'x/p', choices }, updatedAt: 1765500000000 });
+});
+
+test('the page turns its fast ear on, with its longer cut, from the config answer', () => {
+  const page = fs.readFileSync(fileURLToPath(new URL('../app/v3/next.html', import.meta.url)), 'utf8');
+  const [, block] = page.match(/^\/\*FAST-EAR\{\*\/([\s\S]*?)^\/\*\}FAST-EAR\*\//m);
+  const [, seam] = page.match(/orCfg=j;\/\*FAST-EAR\{\*\/([\s\S]*?)\/\*\}FAST-EAR\*\//); // where the page hands its config over
+  const read = new Function('j', 'location', 'localStorage', 'setInterval', `${block}; ${seam}; return [FAST_EAR, FE_B];`);
+  assert.deepEqual(read(configAnswer(1, { source: 'none' }, []), { search: '' }, {}, () => {}), [true, 1]);
 });
 
 // The settings screen's dream painter row and picker: the fork's own change to the upstream author's page, cut out of the

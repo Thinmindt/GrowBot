@@ -115,7 +115,7 @@ export function painterAnswer({ painter, ...named }, choices) {
 // row (`fallback` is the brain's). Never `raw` (redaction off on any origin), `bld` (build reloads),
 // `wall`, `fishwa` or `fellBack`.
 export function configAnswer(updatedAt, choice, choices) {
-  return { ok: true, fast: CONFIG_SLUG, active: CONFIG_SLUG, dream: CONFIG_SLUG, fallback: CONFIG_SLUG, fe: 0, da: choice.painter ? 1 : 0, painter: painterAnswer(choice, choices), updatedAt };
+  return { ok: true, fast: CONFIG_SLUG, active: CONFIG_SLUG, dream: CONFIG_SLUG, fallback: CONFIG_SLUG, fe: 2, da: choice.painter ? 1 : 0, painter: painterAnswer(choice, choices), updatedAt };
 }
 
 function sendText(res, status, text) {

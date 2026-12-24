@@ -332,7 +332,7 @@ refused); and a GET that names an Origin must name that one.
 
 | Path | Answer |
 |---|---|
-| `GET /api/config` | `{ok, fast, active, dream, fallback, fe: 0, da, painter, updatedAt}`, every lane `google/gemini-3.8-flash`, `da` 1 while there is a dream painter and 0 when it is off, `painter` the dream painter and the painters a pick may name, for the phone's settings screen ([The painter dial](#the-painter-dial)), `updatedAt` the server's start. Never `raw`, `bld`, `wall`, `fishwa` or `fellBack`. |
+| `GET /api/config` | `{ok, fast, active, dream, fallback, fe: 2, da, painter, updatedAt}`, every lane `google/gemini-3.8-flash`, `fe` 2 the page's fast ear, which sends your words to whisper about 0.8 s early, in the pause that ends a sentence (off for every phone with `fe: 0`, from its next load; for one phone with `?fastear=0` in the address, which a Home Screen app has no bar for), `da` 1 while there is a dream painter and 0 when it is off, `painter` the dream painter and the painters a pick may name, for the phone's settings screen ([The painter dial](#the-painter-dial)), `updatedAt` the server's start. Never `raw`, `bld`, `wall`, `fishwa` or `fellBack`. |
 | `POST /api/device` | a new random token and device id; nothing checks them later |
 | `GET /api/device` | `{ok: true, hasPass: true}`, and no money fields |
 | `/api/hit`, `/api/ev` | 204, nothing kept |
