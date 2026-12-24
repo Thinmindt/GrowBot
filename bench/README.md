@@ -302,9 +302,12 @@ bash models/download-ggml-model.sh large-v3-turbo
 bash models/download-vad-model.sh silero-v6.2.0
 cmake -B build-cuda -DGGML_CUDA=1 -DCMAKE_CUDA_ARCHITECTURES=89
 cmake --build build-cuda -j --config Release --target whisper-server
-build-cuda/bin/whisper-server -m models/ggml-large-v3-turbo.bin --vad -vm models/ggml-silero-v6.2.0.bin \
+env OMP_THREAD_LIMIT=1 build-cuda/bin/whisper-server -m models/ggml-large-v3-turbo.bin --vad -vm models/ggml-silero-v6.2.0.bin \
   --host 127.0.0.1 --port 8178 -t 8 -fa
 ```
+
+Without `OMP_THREAD_LIMIT=1`, whisper's voice detection slows by about 0.75 s a clip within its first 20 or so
+calls, until whisper restarts. Leave it off the CPU build below: with it, an 11 s clip took 14 s instead of 3 to 4 s.
 
 Two ways back, each a one-line command that replaces the two-line `whisper-server` command above. `medium.en` on the GPU (download it the same way) answers
 silence with `[BLANK_AUDIO]` and a `no_speech_prob` above the page's 0.6 gate:
@@ -864,9 +867,7 @@ after 10 minutes with no call:
   each call to it on `127.0.0.1:8179`. The proxy exits after 10 minutes with no connection open; whisper,
   needed by nothing then, stops, and the card's memory is free again.
 - growbot-whisper.service runs the launch line above, on port 8179:
-  `~/whisper.cpp/build-cuda/bin/whisper-server -m ~/whisper.cpp/models/ggml-large-v3-turbo.bin --vad -vm ~/whisper.cpp/models/ggml-silero-v6.2.0.bin --host 127.0.0.1 --port 8179 -t 8 -fa`.
-  The unit also sets `OMP_THREAD_LIMIT=1`, which keeps whisper's voice detection from slowing by about
-  0.75 s a clip within its first 20 or so calls.
+  `/usr/bin/env OMP_THREAD_LIMIT=1 ~/whisper.cpp/build-cuda/bin/whisper-server -m ~/whisper.cpp/models/ggml-large-v3-turbo.bin --vad -vm ~/whisper.cpp/models/ggml-silero-v6.2.0.bin --host 127.0.0.1 --port 8179 -t 8 -fa`.
   whisper opens its port once the model is loaded, and the unit counts as started only when the port
   answers, so the first call waits in the proxy instead of failing. That first call after a stop is a
   cold call: an 11 s clip through the origin took 2.6 s with the card free and 5.8 s with a GPU run

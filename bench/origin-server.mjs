@@ -180,7 +180,8 @@ async function serveStatic(res, pathname, opts) {
 // Hearing: the page's form goes to whisper as it came, multipart boundary and all; nothing else
 // of the request goes with it. Any failure is 503, never 429 (which parks the ear for two minutes).
 // When the phone gives up (its 8 s leash) or drops an early call, the call to whisper is dropped too,
-// and whisper stops that clip: the next one took no longer than usual (0.24 s at most, 2026-12-24).
+// and whisper stops that clip after its voice detection: with whisper loaded, the next one took no
+// longer than usual (0.24 s at most, 2026-12-24).
 async function hear(res, form, contentType, whisperUrl) {
   const ctl = new AbortController();
   res.on('close', () => ctl.abort());
