@@ -139,14 +139,14 @@ class Sim:
         d.qpos[3:7] = env._qmul(np.array([math.cos(yaw / 2), 0, 0, math.sin(yaw / 2)]),
                                 np.array([math.cos(a / 2), 0, math.sin(a / 2), 0]))
         d.qpos[2] = 0.14
-        stand = [rules.servo(j, j['stand'], self.trims[j['id']]) for j in self.body.joints]
-        self.q_int = self._targets(stand)
+        first = [rules.servo(j, self.start[j['id']], self.trims[j['id']]) for j in self.body.joints]
+        self.q_int = self._targets(first)
         self._apply(self.q_int)
         for _ in range(int(1.5 / m.opt.timestep)):
             mujoco.mj_step(m, d)
         self.t, self.physics_steps, self.ticks_done = 0.0, 0, 0
         self.stride = self.rng.uniform(0, 1) * 0   # always 0; the draw keeps the kit's random order
-        self.queue = [list(stand)] * (self.act_delay + 1)
+        self.queue = [list(first)] * (self.act_delay + 1)
         self.sensed = [self._sense()] * (self.obs_delay + 1)
         self.prev = [0.0] * len(self.walk.order)
         self.frames = None

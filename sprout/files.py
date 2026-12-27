@@ -18,6 +18,9 @@ TIP_LIMITS = {'z': (15, 115), 'y': (35, 145)}  # stock's walk: a file may be tig
 GYRO_AXES = ('alpha', 'beta', 'gamma')
 GRAVITY_AXES = ('x', 'y', 'z')
 FORWARD = ('+x', '-x', '+y', '-y', '+z', '-z')
+# the stock model's elements; a body that needs another adds it here
+ELEMENTS = frozenset(('mujoco', 'option', 'asset', 'mesh', 'default', 'worldbody', 'light', 'body', 'joint', 'geom',
+                      'site', 'actuator', 'position'))
 
 
 class Refused(ValueError):
@@ -148,6 +151,8 @@ def _model_text(folder, model):
     for part in root.iter():
         if part.tag == 'include' or any(a.startswith('file') for a in part.attrib):
             raise Refused('model.file', 'may not name another file (in <%s>)' % part.tag)
+        if part.tag not in ELEMENTS:
+            raise Refused('model.file', 'holds <%s>, which this does not read' % part.tag)
     return text
 
 
@@ -193,16 +198,18 @@ def load_body(path):
     if sorted(j['out'] for j in rows) != list(range(len(rows))):
         raise Refused('joints.out', 'must count from 0 with no gaps or repeats')
     joints = sorted(rows, key=lambda j: j['out'])
-    _check_model(xml, rows)
+    _check_model(xml, rows, d['ticks_per_s'])
     return Body(d, joints, xml)
 
 
-def _check_model(xml, rows):
+def _check_model(xml, rows, ticks_per_s):
     """The model keeps the kit's part names, and each joint is a hinge with one actuator."""
     try:
         m = mujoco.MjSpec.from_string(xml).compile()
     except ValueError as e:
         raise Refused('model.file', 'does not compile: %s' % e)
+    if ticks_per_s * m.opt.timestep > 1 + 1e-9:
+        raise Refused('ticks_per_s', 'more than one tick for each simulator step')
     for kind, name in (('geom', env.PHONE), ('geom', env.BATTERY), ('geom', env.FLOOR), ('site', env.IMU),
                        ('body', env.BASE)):
         try:
@@ -225,6 +232,12 @@ def _check_model(xml, rows):
             raise Refused(at, 'needs exactly one actuator in the model')
         if any(not m.geom(g).name for g in range(m.ngeom) if m.geom_bodyid[g] == m.jnt_bodyid[jid]):
             raise Refused(at, 'every shape on its body needs a name')
+    named = {j['sim_joint'] for j in rows}
+    for jid in range(1, m.njnt):
+        if m.joint(jid).name not in named:
+            raise Refused('joints', 'no row names the model\'s joint %r' % m.joint(jid).name)
+    if m.nu != len(rows):   # each row has exactly one, so any other drives nothing a row names
+        raise Refused('joints', 'the model has an actuator that no row names')
 
 
 class Walk:
