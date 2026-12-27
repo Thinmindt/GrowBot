@@ -29,6 +29,7 @@ for name in NAMES.split():
 
 # The driver relies on both of these taking effect at creation, or a servo could move at boot.
 pwm = machine.PWM(machine.Pin(5), freq=50, duty_u16=0)
+time.sleep_ms(40)          # two frames: read sooner, the duty can still be the old one
 if (pwm.freq(), pwm.duty_u16()) != (50, 0):
     problems.append("PWM starts at %s Hz, duty %s" % (pwm.freq(), pwm.duty_u16()))
 pwm.deinit()
