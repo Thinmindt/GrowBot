@@ -1,8 +1,9 @@
 """Bench start file: logs why the board started and its free memory, then runs the robot's firmware.
 
 For testing only. Copy it as main.py, with the firmware beside it as relay_chip.py (README.md).
-"mp" is MicroPython's own heap. "chip" is the heap the Wi-Fi and the secure connection use; its low
-is kept by the chip, so it includes dips between two lines.
+"mp" is MicroPython's own heap, read every 5 seconds. It counts garbage not collected yet as used, so it
+falls and jumps back; the peaks show the real room. "chip" is the heap the Wi-Fi and the secure connection
+use; its low is kept by the chip, so it includes dips between two lines.
 """
 import esp32, gc, machine
 

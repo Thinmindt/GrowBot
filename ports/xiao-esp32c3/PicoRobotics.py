@@ -20,7 +20,6 @@ _PERIOD_US = 1_000_000 // _FREQ
 
 
 def _duty(deg):
-    deg = max(0, min(180, deg))
     us = _MIN_US + (_MAX_US - _MIN_US) * deg / 180
     return int(us / _PERIOD_US * 65535)
 

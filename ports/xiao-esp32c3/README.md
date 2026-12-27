@@ -48,7 +48,7 @@ You need Python 3 and a USB data cable. In this folder:
 5. Make a random pairing code. Whoever knows the code can drive the robot, and without one the firmware would use the
    end of the chip's id, which on this chip is its Wi-Fi address.
    ```
-   python -c "import secrets, string; print('gb-' + ''.join(secrets.choice(string.ascii_lowercase + string.digits) for _ in range(12)))"
+   python -I -c "import secrets, string; print('gb-' + ''.join(secrets.choice(string.ascii_lowercase + string.digits) for _ in range(12)))"
    ```
 6. Write `secrets.py` in this folder (git ignores it). The board joins 2.4 GHz networks only; list every one it should
    know, such as home and the phone's hotspot.
@@ -59,17 +59,23 @@ You need Python 3 and a USB data cable. In this folder:
        ("my-phone-hotspot", "hotspot-password"),
    ]
    ```
-7. Copy the files and start it:
+7. Copy the files and start it. Once the robot has been online, it restarts by itself about 8 seconds after `mpremote`
+   stops it, so keep this on one line; if a copy is cut off, run it again.
    ```
-   mpremote connect PORT cp PicoRobotics.py secrets.py ../../firmware/act_engine.py :
-   mpremote connect PORT cp ../../firmware/relay_chip.py :main.py
-   mpremote connect PORT reset
+   mpremote connect PORT cp PicoRobotics.py secrets.py ../../firmware/act_engine.py : + cp ../../firmware/relay_chip.py :main.py + reset
    ```
-8. Pair the phone with your code ([BUILD.md](../../BUILD.md) step 4).
+8. Check that it took your settings. This starts the firmware and shows its log:
+   ```
+   mpremote connect PORT exec "import main"
+   ```
+   It must show your own code after `PAIRING CODE:`, then `WIFI_OK`. Another code means `PAIRING_CODE` is missing or
+   misspelled in `secrets.py`; `WIFI_FAIL` means the network's name or password is wrong. Close the log with Ctrl-C, then
+   run `mpremote connect PORT reset`.
+9. Pair the phone with your code ([BUILD.md](../../BUILD.md) step 4).
 
 ## What a restart does
 
-The legs stretch when the board reports a power-on (cause 1), measured on MicroPython 1.28.0:
+The legs stretch when the board reports a power-on (cause 1). The causes were read on a board with MicroPython 1.28.0:
 
 | restart | cause | stretch |
 |---|---|---|
@@ -80,13 +86,15 @@ The legs stretch when the board reports a power-on (cause 1), measured on MicroP
 | soft reset (Ctrl-D) | 5 | no |
 | restart by `esptool` | 0 | no |
 
+A dip in the board's power also counts as a power-on (read in MicroPython's source, not measured). If the legs stretch
+over and over, unplug the servos and check the supply.
+
 ## Change its Wi-Fi
 
-Edit `secrets.py`, plug the board in, then:
+Edit `secrets.py`, plug the board in, run this, then do step 8 again:
 
 ```
-mpremote connect PORT cp secrets.py :
-mpremote connect PORT reset
+mpremote connect PORT cp secrets.py : + reset
 ```
 
 If `mpremote` hangs, run `esptool --chip esp32c3 --port PORT chip-id` and try again. Anything the computer sends while
@@ -97,9 +105,7 @@ the board is restarting blocks its USB input, and that command clears it.
 Copy the firmware under its own name and the test file as `main.py`, then watch the log:
 
 ```
-mpremote connect PORT cp ../../firmware/relay_chip.py :
-mpremote connect PORT cp bench_main.py :main.py
-mpremote connect PORT reset
+mpremote connect PORT cp ../../firmware/relay_chip.py : + cp bench_main.py :main.py + reset
 mpremote connect PORT repl
 ```
 
