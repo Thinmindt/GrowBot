@@ -69,8 +69,8 @@ You need Python 3 and a USB data cable. In this folder:
    mpremote connect PORT exec "import main"
    ```
    It must show your own code after `PAIRING CODE:`, then `WIFI_OK`. Another code means `PAIRING_CODE` is missing or
-   misspelled in `secrets.py`; `WIFI_FAIL` means the network's name or password is wrong. Close the log with Ctrl-C, then
-   run `mpremote connect PORT reset`.
+   misspelled in `secrets.py`; `WIFI_FAIL` means a wrong name or password, or a network out of range. Close the log with
+   Ctrl-C, then run `mpremote connect PORT reset`.
 9. Pair the phone with your code ([BUILD.md](../../BUILD.md) step 4).
 
 ## What a restart does
