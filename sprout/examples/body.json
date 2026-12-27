@@ -1,0 +1,46 @@
+{
+ "format": "sprout-body/1",
+ "id": "growbot-85mm-2leg",
+ "model": {
+  "file": "body.xml",
+  "sha256": "be78eac1774075c30558dcb611b18fc1be57bb14624046cd43de871b4e53dd82"
+ },
+ "ticks_per_s": 25,
+ "forward": "+z",
+ "phone": {
+  "gyro": [
+   "beta",
+   "-alpha",
+   "gamma"
+  ],
+  "gravity": [
+   "y",
+   "-x",
+   "z"
+  ]
+ },
+ "joints": [
+  {
+   "id": "left",
+   "out": 0,
+   "sim_joint": "joint_left",
+   "neutral": 90,
+   "sign": -1,
+   "gain": 0.99,
+   "min": 0,
+   "max": 180,
+   "stand": 0
+  },
+  {
+   "id": "right",
+   "out": 1,
+   "sim_joint": "joint_right",
+   "neutral": 90,
+   "sign": 1,
+   "gain": 0.99,
+   "min": 0,
+   "max": 180,
+   "stand": 0
+  }
+ ]
+}

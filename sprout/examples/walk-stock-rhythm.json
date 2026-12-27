@@ -1,0 +1,38 @@
+{
+ "format": "sprout-walk/1",
+ "id": "stock-rhythm",
+ "move": "forward",
+ "body": {
+  "id": "growbot-85mm-2leg",
+  "sha256": "74d1ef7f9a1ca2806bba6840c9c1af8f86dd1e06f53a2ffb29f2f8d5493a2916"
+ },
+ "strides_per_s": 1.80969723562966,
+ "joints": {
+  "left": {
+   "middle": 55,
+   "swing": 14,
+   "offset": 0,
+   "wave": "smooth",
+   "duty": 0.5,
+   "correct": 0
+  },
+  "right": {
+   "middle": 55,
+   "swing": 14,
+   "offset": 0,
+   "wave": "smooth",
+   "duty": 0.5,
+   "correct": 0
+  }
+ },
+ "tip": {
+  "z": [
+   15,
+   115
+  ],
+  "y": [
+   35,
+   145
+  ]
+ }
+}
