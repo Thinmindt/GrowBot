@@ -63,3 +63,28 @@ You need Python 3 and a USB data cable. In this folder:
    mpremote connect PORT reset
    ```
 8. Pair the phone with your code ([BUILD.md](../../BUILD.md) step 4).
+
+## Change its Wi-Fi
+
+Edit `secrets.py`, plug the board in, then:
+
+```
+mpremote connect PORT cp secrets.py :
+mpremote connect PORT reset
+```
+
+If `mpremote` hangs, run `esptool --chip esp32c3 --port PORT chip-id` and try again. Anything the computer sends while
+the board is restarting blocks its USB input, and that command clears it.
+
+## Test it on the bench
+
+Copy the firmware under its own name and the test file as `main.py`, then watch the log:
+
+```
+mpremote connect PORT cp ../../firmware/relay_chip.py :
+mpremote connect PORT cp bench_main.py :main.py
+mpremote connect PORT reset
+mpremote connect PORT repl
+```
+
+The log shows your Wi-Fi's name and the pairing code, so take both out before you share it. To go back, do step 7 again.
