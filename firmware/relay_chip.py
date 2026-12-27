@@ -41,8 +41,12 @@ from act_engine import ActEngine
 
 HOST = "growbot-relay.growbot.workers.dev"
 # Each board self-assigns a stable, unique pairing code from its hardware id, so two
-# robots never collide on the relay. To pin a custom code, set DEVID = "yourcode" instead.
-DEVID = "gb-" + binascii.hexlify(machine.unique_id()).decode()[-6:]
+# robots never collide on the relay. To pin a custom code, set PAIRING_CODE = "yourcode" in secrets.py.
+# On an ESP32 always pin one: its hardware id is its Wi-Fi address, which anyone in range can read.
+try:
+    from secrets import PAIRING_CODE as DEVID
+except Exception:
+    DEVID = "gb-" + binascii.hexlify(machine.unique_id()).decode()[-6:]
 PATH = "/d/" + DEVID
 
 print("\n========================================")
@@ -673,10 +677,10 @@ def boot_calibration():
     board.release(L_PORT); board.release(R_PORT)                                          # then LIMP — no held torque = no idle battery drain while it dials the relay
 
 def _cold_boot():
-    # machine.reset() and the hardware watchdog BOTH report WDT_RESET on rp2, so this
-    # skips the calibration stretch on self-heal reboots and keeps it for real power-ups.
+    # The calibration stretch is for real power-ups only, never a self-heal reboot. On rp2 machine.reset()
+    # and the hardware watchdog both report WDT_RESET; on an ESP32 machine.reset() reports HARD_RESET.
     try:
-        return machine.reset_cause() != machine.WDT_RESET
+        return machine.reset_cause() == machine.PWRON_RESET
     except Exception:
         return True
 
