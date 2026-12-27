@@ -38,7 +38,7 @@ dependencies (Node 18+).
 
    If the server runs in WSL2 (NAT mode) and Tailscale on Windows, this still works: WSL forwards
    a port it listens on at 127.0.0.1 to Windows' 127.0.0.1. Use `127.0.0.1`, not `localhost`,
-   which Windows may resolve to `::1`. To stop serving: `tailscale serve reset`.
+   which Windows may resolve to `::1`. To stop serving: `tailscale serve --https=443 off`.
 4. On the phone, with Tailscale on, open `https://<machine>.<tailnet>.ts.net/` and tap the button.
    A `Saved, 201` line means the row is in the results folder.
 
