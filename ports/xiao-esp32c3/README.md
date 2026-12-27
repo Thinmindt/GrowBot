@@ -4,6 +4,8 @@ A smaller board for the same two-servo robot: 21 × 17.8 mm, with a battery char
 [`firmware/relay_chip.py`](../../firmware/relay_chip.py), the same file the Pico runs. Only the servo driver is this
 folder's own.
 
+**Tested on the bare board only.** It has not driven a servo yet, so keep the legs off the first time you connect them.
+
 | file | what it does |
 |---|---|
 | `PicoRobotics.py` | The servo driver: left on D3 (GPIO 5), right on D10 (GPIO 10). Use it instead of `firmware/PicoRobotics.py`. |
@@ -12,8 +14,8 @@ folder's own.
 
 ## Wire it
 
-- **Antenna first.** The board has none of its own; clip on the one it came with. Its sticky side goes on plastic, never on
-  metal, which weakens the signal.
+- **Antenna first.** The board has none of its own; clip on the one it came with, and keep it off metal, which
+  weakens the signal.
 - **Servo signals:** left on D3, right on D10. Put a 10k resistor from each signal wire to ground, so the wire stays
   low while the board restarts or is being flashed.
 - **Servo power** comes from its own supply, never from a pin of the board. Join the grounds.
