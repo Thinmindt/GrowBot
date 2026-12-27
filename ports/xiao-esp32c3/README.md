@@ -12,7 +12,8 @@ folder's own.
 
 ## Wire it
 
-- **Antenna first.** The board has none of its own; clip on the one it came with.
+- **Antenna first.** The board has none of its own; clip on the one it came with. Its sticky side goes on plastic, never on
+  metal, which weakens the signal.
 - **Servo signals:** left on D3, right on D10. Put a 10k resistor from each signal wire to ground, so the wire stays
   low while the board restarts or is being flashed.
 - **Servo power** comes from its own supply, never from a pin of the board. Join the grounds.
@@ -63,6 +64,19 @@ You need Python 3 and a USB data cable. In this folder:
    mpremote connect PORT reset
    ```
 8. Pair the phone with your code ([BUILD.md](../../BUILD.md) step 4).
+
+## What a restart does
+
+The legs stretch when the board reports a power-on (cause 1), measured on MicroPython 1.28.0:
+
+| restart | cause | stretch |
+|---|---|---|
+| power-on | 1 | yes |
+| reset button | 1 | yes: the chip can't tell it from a power-on |
+| the firmware restarts itself | 2 | no |
+| watchdog | 3 | no |
+| soft reset (Ctrl-D) | 5 | no |
+| restart by `esptool` | 0 | no |
 
 ## Change its Wi-Fi
 
