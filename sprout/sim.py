@@ -105,7 +105,7 @@ class Sim:
         profile = self.prof['surface']
         if profile == 'original':
             return
-        rng = np.random.default_rng(int(seed) ^ 930672)
+        rng = np.random.default_rng((int(seed) if seed is not None else int(self.rng.integers(2 ** 31))) ^ 930672)
         if profile == 'mixed':
             profile = rng.choice(['original', 'grippy', 'compliant'], p=[.4, .3, .3])
         self.params['surface_profile'] = str(profile)

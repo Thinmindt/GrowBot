@@ -13,6 +13,7 @@ import math
 import multiprocessing
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -58,6 +59,18 @@ class StillThirdSim(Sim):
         self.d.ctrl[self.act[2]] = held
 
 
+class PinnedThirdSim(Sim):
+    """The third joint gets the same command whatever the walk says."""
+    def _deliver(self, servos):
+        return super()._deliver(servos[:2] + [self.body.joints[2]['neutral'] + 20])
+
+
+class MuteThirdSim(Sim):
+    """The network's third output is dropped."""
+    def _net(self, gyro, gravity):
+        return super()._net(gyro, gravity)[:2] + [0.0]
+
+
 class ByPositionSim(Sim):
     """Takes the file's row order as the servo order and the model's actuator order."""
     def __init__(self, body, walk, **kw):
@@ -66,6 +79,15 @@ class ByPositionSim(Sim):
         body.names = [j['id'] for j in body.joints]
         super().__init__(body, walk, **kw)
         self.act = list(range(len(self.act)))
+
+
+class SummedTip(rules.Tip):
+    """Counts leaning ticks without needing them in a row."""
+    def feed(self, ms, lean):
+        before = self.count
+        fired = super().feed(ms, lean)
+        self.count = max(self.count, before)
+        return fired
 
 
 class NoLowTip(rules.Tip):
@@ -86,7 +108,7 @@ def dump(path, data):
 
 
 def beside(folder, case, profile, seed, sim_class=Sim):
-    """Run the kit's env and ours together. Returns (first difference or None, floor, rate, ticks)."""
+    """Run the kit's env and ours together. Returns (first difference or None, floor, rate, ticks, kit fell)."""
     name, walk_name, task, has_net = CASES[case]
     body, walk = load(folder, walk_name)
     theirs = env.GrowBotEnv(task, profile=profile, dr=True)
@@ -103,7 +125,7 @@ def beside(folder, case, profile, seed, sim_class=Sim):
                 return what
         return None
 
-    n, diff = 0, differs()
+    n, diff, term = 0, differs(), False
     while diff is None:
         obs, _, term, trunc, info = theirs.step(policy(obs) if policy else np.zeros(2))
         row = ours.tick()
@@ -118,7 +140,7 @@ def beside(folder, case, profile, seed, sim_class=Sim):
             break
     if diff:
         diff = '%s, %s, seed %d, tick %d: %s' % (name, profile, seed, n, diff)
-    return diff, floor, rate, n
+    return diff, floor, rate, n, bool(term)
 
 
 def _beside(args):
@@ -161,20 +183,26 @@ def three_joint_files(folder):
 
 
 def follow(sim_class, body, walk, seed=1):
-    """Mean degrees between each joint and the command delivered to it, after the fade. And ticks run."""
+    """Each joint's mean degrees from the command the walk gives it, after the fade; the ticks run; and how
+    far the run's network outputs are from the network run again on its readings."""
     sim = sim_class(body, walk, dr=False)
     sim.reset(seed)
-    errors = collections.defaultdict(list)
-    ticks = 0
+    rows, reached = [], []
     while not sim.done():
         row = sim.tick()
         if 'stop' in row:
             break
-        ticks += 1
-        if ticks > 25:
-            for j, s, adr in zip(body.joints, sim.applied, sim.qadr):
-                errors[j['id']].append(abs(math.degrees(sim.d.qpos[adr]) - j['sign'] * (s - j['neutral'])))
-    return {k: float(np.mean(v)) for k, v in errors.items()}, ticks
+        rows.append(row)
+        reached.append([math.degrees(sim.d.qpos[adr]) for adr in sim.qadr])
+    head = {'body': {'sha256': body.sha256}, 'walk': {'sha256': walk.sha256}, 'start': sim.start, 'trims': sim.trims}
+    wanted = replay.servos(head, rows, body, walk)
+    late = sim.act_delay + 1
+    errors = {j['id']: float(np.mean([abs(reached[t][k] - j['sign'] * (wanted[t - late][k] - j['neutral']))
+                                      for t in range(25, len(rows))]))
+              for k, j in enumerate(body.joints)}
+    off = max(abs(v - r['net'][n]) for out, r in zip(net_again(head, rows, body, walk), rows)
+              for n, v in zip(walk.order, out))
+    return errors, len(rows), off
 
 
 def same_ticks(body_a, body_b, walk_a, walk_b, sim_class, profile, seed):
@@ -196,17 +224,17 @@ def same_ticks(body_a, body_b, walk_a, walk_b, sim_class, profile, seed):
 
 def c1(o):
     jobs = [(o.folder, c, p, s) for c in range(len(CASES)) for p in ('bench', 'train') for s in range(o.seeds)]
-    floors, rates, bad, ticks, short = collections.Counter(), collections.Counter(), [], 0, 0
+    floors, rates, bad, ticks, falls = collections.Counter(), collections.Counter(), [], 0, 0
     with multiprocessing.Pool(o.jobs) as pool:
-        for (_, case, profile, _), (diff, floor, rate, n) in pool.imap_unordered(_beside, jobs, chunksize=4):
+        for (_, case, profile, _), (diff, floor, rate, n, fell) in pool.imap_unordered(_beside, jobs, chunksize=4):
             if diff:
                 bad.append(diff)
             ticks += n
-            short += n < 250
+            falls += fell
             if profile == 'train':
                 floors[floor] += 1
                 rates[rate] += 1
-    print('  %d episodes, %d ticks, %d ended before tick 250 (the kit\'s fall)' % (len(jobs), ticks, short))
+    print('  %d episodes, %d ticks, %d ended in the kit\'s fall' % (len(jobs), ticks, falls))
     print('  training mix floors: %s' % dict(sorted(floors.items())))
     print('  training mix tick rates: %s' % dict(sorted(rates.items())))
     for d in sorted(bad)[:8]:
@@ -235,16 +263,19 @@ def c3(o):
     env.load_body = refuse
     try:
         body, walk = load(folder, 'walk')
-        good, ticks = follow(Sim, body, walk)
-        broken, _ = follow(StillThirdSim, body, walk)
+        good, ticks, off = follow(Sim, body, walk)
+        broken = [(c, follow(c, body, walk)) for c in (StillThirdSim, PinnedThirdSim, MuteThirdSim)]
     finally:
         env.load_body = kit_loader
     show = lambda d: {k: round(v, 2) for k, v in d.items()}   # noqa: E731
-    print('  %d ticks; mean degrees from the delivered command (limit %g): %s' % (ticks, FOLLOW_LIMIT_DEG, show(good)))
-    print('  third joint left still: %s' % show(broken))
+    passes = lambda d, off: all(v < FOLLOW_LIMIT_DEG for v in d.values()) and off <= 1e-12
+    print('  %d ticks; mean degrees from the walk\'s command (limit %g): %s; network from the readings within %g' % (
+        ticks, FOLLOW_LIMIT_DEG, show(good), off))
     assert ticks == 250, 'did not run 10 s'
-    assert len(good) == 3 and all(v < FOLLOW_LIMIT_DEG for v in good.values()), 'a joint did not follow'
-    assert not all(v < FOLLOW_LIMIT_DEG for v in broken.values()), 'the broken copy passed'
+    assert len(good) == 3 and passes(good, off), 'a joint did not follow'
+    for sim_class, (errors, _, away) in broken:
+        print('  %s: %s, network within %.3g' % (sim_class.__name__, show(errors), away))
+        assert not passes(errors, away), sim_class.__name__ + ' passed'
 
 
 def c4(o):
@@ -328,6 +359,21 @@ def c5(o):
         name = 'mujoco' if bad['mujoco'] != '4.0.1' else 'numpy'
         print('  ' + refused(name, versions=bad))
 
+    # importing runs the same check, before any of the kit's code
+    shutil.copytree(os.path.join(ROOT, 'sprout'), os.path.join(root, 'sprout'),
+                    ignore=shutil.ignore_patterns('__pycache__'))
+
+    def imports():
+        return subprocess.run([sys.executable, '-B', '-c', 'import sprout.sim'], cwd=root, capture_output=True,
+                              text=True)
+    first = imports()
+    assert first.returncode == 0, first.stderr
+    with open(os.path.join(root, 'train', 'env.py'), 'ab') as f:
+        f.write(b'\nraise SystemExit(0)\n')     # exits 0 if it is ever run
+    changed = imports()
+    assert changed.returncode != 0 and 'train/env.py' in changed.stderr, 'a changed kit file was imported'
+    print('  importing with a changed train/env.py stops before running it')
+
 
 def _set(path, value):
     def change(d):
@@ -348,6 +394,8 @@ RAW = '@raw@'       # replaced in the text by a token json.dumps can't write
 # (label, the field changed, its new value, the field the refusal names[, raw token])
 BODY_REFUSALS = (
     ('unknown field', 'colour', 'red', 'colour'),
+    ('a number past 2^53', 'joints.0.stand', 1e20, 'joints.0.stand'),
+    ('a whole number past 2^53', 'ticks_per_s', 10 ** 20, 'ticks_per_s'),
     ('unknown field in a joint', 'joints.0.trim', 3, 'joints.0.trim'),
     ('unknown version', 'format', 'sprout-body/2', 'format'),
     ('missing field', 'forward', DELETE, 'forward'),
@@ -369,6 +417,7 @@ BODY_REFUSALS = (
 
 WALK_REFUSALS = (
     ('unknown field', 'speed', 2, 'speed'),
+    ('a number past 2^53', 'joints.left.offset', 2 ** 53, 'joints.left.offset'),
     ('unknown field in a joint', 'joints.left.lift', 1, 'joints.left.lift'),
     ('unknown version', 'format', 'sprout-walk/2', 'format'),
     ('another body', 'body.sha256', '0' * 64, 'body.sha256'),
@@ -398,16 +447,40 @@ WALK_REFUSALS = (
 )
 
 
+def refusal(read, field):
+    """None if read() refuses and names the field, else what happened instead."""
+    try:
+        read()
+    except files.Refused as e:
+        return None if e.field == field else 'named %s: %s' % (e.field, e)
+    except Exception as e:
+        return 'crashed: %r' % e
+    return 'loaded'
+
+
 def c7(o):
     body = files.load_body(os.path.join(o.folder, 'body.json'))
     shutil.copy(os.path.join(o.folder, 'body.xml'), os.path.join(o.tmp, 'body.xml'))
+    path = os.path.join(o.tmp, 'bad.json')
+    read_body = lambda: files.load_body(path)                 # noqa: E731
+    read_walk = lambda: files.load_walk(path, body)           # noqa: E731
+    stock = lambda name: canon.load(os.path.join(o.folder, name + '.json'))   # noqa: E731
     wrong = []
-    for kind, table, source in (('body', BODY_REFUSALS, 'body'), ('walk', WALK_REFUSALS, 'walk-stock-forward')):
-        good = canon.load(os.path.join(o.folder, source + '.json'))
-        path = os.path.join(o.tmp, 'bad.json')
-        read = (lambda: files.load_body(path)) if kind == 'body' else (lambda: files.load_walk(path, body))
-        dump(path, good)
-        read()      # the good one loads
+
+    def expect(kind, label, read, field):
+        got = refusal(read, field)
+        print('  %s %s: %s' % ('ok  ' if got is None else 'FAIL', kind, label))
+        if got:
+            wrong.append('%s %s %s' % (kind, label, got))
+
+    def loads(data, read):
+        dump(path, data)
+        return read()
+
+    for kind, table, source, read in (('body', BODY_REFUSALS, 'body', read_body),
+                                      ('walk', WALK_REFUSALS, 'walk-stock-forward', read_walk)):
+        good = stock(source)
+        loads(good, read)
         for label, at, value, field, *token in table:
             bad = copy.deepcopy(good)
             _set(at, value)(bad)
@@ -416,20 +489,67 @@ def c7(o):
                 text = text.replace('"%s"' % RAW, token[0])
             with open(path, 'w', encoding='utf-8') as f:
                 f.write(text)
-            try:
-                read()
-                got = 'loaded'
-            except files.Refused as e:
-                got = None if e.field == field else 'named %s: %s' % (e.field, e)
-            print('  %s %s: %s' % ('ok  ' if got is None else 'FAIL', kind, label))
-            if got:
-                wrong.append('%s %s %s' % (kind, label, got))
-    good = canon.load(os.path.join(o.folder, 'walk-stock-rhythm.json'))
+            expect(kind, label, read, field)
+
+    spin = stock('walk-stock-spin-right')
+    j = spin['joints']['left']
+    assert j['wave'] == 'sine'
+    # 305 degrees a second as a sine, 291 if it were taken for the smooth wave
+    spin['strides_per_s'] = 305 * min(j['duty'], 1 - j['duty']) / (math.pi * j['swing'])
+    dump(path, spin)
+    expect('walk', 'a sine over 300 degrees a second', read_walk, 'joints.left')
+
+    short = stock('walk-stock-forward')
+    last = short['network']['layers'][-1]
+    last['W'], last['b'] = last['W'][:-1], last['b'][:-1]
+    dump(path, short)
+    expect('walk', 'network gives too few outputs', read_walk, 'network.layers')
+
+    far = stock('walk-stock-forward')
+    j, row = far['joints']['left'], body.joints[0]
+    limit = min(row['max'] - row['neutral'], row['neutral'] - row['min']) / row['gain']
+    j['middle'] = limit - j['swing'] - abs(j['correct']) / 2
+    dump(path, far)
+    expect('walk', 'only the correction reaches past the limit', read_walk, 'joints.left')
+    j['correct'] = 0
+    loads(far, read_walk)
+
+    with open(os.path.join(o.folder, 'body.xml'), encoding='utf-8') as f:
+        xml = f.read()
+
+    def with_model(text, name=None):
+        data = stock('body')
+        with open(os.path.join(o.tmp, 'other.xml'), 'wb') as f:
+            f.write(text.encode('utf-8'))
+        data['model'] = {'file': name or 'other.xml', 'sha256': hashlib.sha256(text.encode('utf-8')).hexdigest()}
+        dump(path, data)
+
+    with_model(xml)
+    read_body()
+    mesh = '<asset><mesh name="outside" file="/etc/hostname"/></asset></mujoco>'
+    for label, text, name, field in (
+            ('model includes a file', xml.replace('<worldbody>', '<include file="x.xml"/><worldbody>'), None, 'model.file'),
+            ('model takes a mesh from a file', xml.replace('</mujoco>', mesh), None, 'model.file'),
+            ('model with a DOCTYPE', '<!DOCTYPE mujoco>' + xml, None, 'model.file'),
+            ('model.file in another folder', xml, '../%s/other.xml' % os.path.basename(o.tmp), 'model.file'),
+            ('model.file an absolute path', xml, os.path.join(o.tmp, 'other.xml'), 'model.file'),
+            ('model.file not there', xml, 'gone.xml', 'model.file'),
+            ('a leg shape without a name', xml.replace(' name="paddle_left"', ''), None, 'joints.0.sim_joint')):
+        assert text != xml or name, label + ': the model was not changed'
+        with_model(text, name)
+        expect('body', label, read_body, field)
+
+    good = stock('walk-stock-rhythm')
     for name in ('left', 'right'):
         good['joints'][name]['correct'] = -4
-    dump(os.path.join(o.tmp, 'bad.json'), good)
-    files.load_walk(os.path.join(o.tmp, 'bad.json'), body)
+    loads(good, read_walk)
     print('  ok   walk: correction -4 loads')
+    whole = stock('walk-stock-forward')
+    whole['network']['ticks'] = float(whole['network']['ticks'])
+    sim = Sim(body, loads(whole, read_walk))
+    sim.reset(1)
+    sim.tick()
+    print('  ok   walk: network.ticks written %r loads and runs' % whole['network']['ticks'])
     assert not wrong, '; '.join(wrong)
 
 
@@ -483,6 +603,13 @@ def c9(o):
     print('  %d replays, %d rows; stops at ticks %s; network from the readings within %g' % (
         runs, rows_seen, stops, worst))
     assert stops, 'no run stopped, so no stop was read back'
+    replay.write(path, sim, [rows[0], dict(tick=2, stop='tipped', z=0.0, y=0.0), rows[2]])
+    try:
+        replay.read(path)
+    except ValueError:
+        print('  a stop line in the middle is refused')
+    else:
+        raise AssertionError('a stop line in the middle was read')
     assert worst <= 1e-12
 
 
@@ -519,6 +646,10 @@ def c10(o):
         if broken != 44:
             missed.append(label)
     assert missed == ['screen axis low', 'side axis low'], 'the copy without the low limit passed'
+    apart = [*range(40, 44), *range(45, 49)]
+    in_a_row, summed = stopped_at((14, 90), apart), stopped_at((14, 90), apart, SummedTip)
+    print('  4 ticks, one upright, 4 ticks: %s; a count that never resets stops at %s' % (in_a_row, summed))
+    assert in_a_row is None and summed == 45
     early, held = stopped_at((14, 90), range(1, 27)), stopped_at((14, 90), range(1, 251))
     print('  lean for ticks 1-26 (0 to 1,000 ms): %s; lean from tick 1 on stops at %s' % (early, held))
     assert early is None and held == 31

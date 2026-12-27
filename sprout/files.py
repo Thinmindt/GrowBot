@@ -3,6 +3,8 @@ import hashlib
 import json
 import math
 import os
+import re
+from xml.etree import ElementTree
 
 import mujoco
 
@@ -25,33 +27,43 @@ class Refused(ValueError):
         self.field = field
 
 
-def _non_finite(v, at):
+def _bad_number(v, at):
+    """(field, why) for the first number that can't be hashed or used, or None."""
     if isinstance(v, float) and not math.isfinite(v):
-        return at
+        return at, 'not a finite number'
+    if isinstance(v, (int, float)) and abs(v) > canon.MAX_SAFE and v == int(v):
+        return at, 'too large a number'
     items = v.items() if isinstance(v, dict) else enumerate(v) if isinstance(v, list) else ()
     for k, x in items:
-        found = _non_finite(x, '%s.%s' % (at, k) if at else str(k))
+        found = _bad_number(x, '%s.%s' % (at, k) if at else str(k))
         if found:
             return found
     return None
 
 
 def read(path):
-    """canon.load, then a check of every number (1e400 reads as infinity)."""
+    """canon.load, then everything canon.sha256_hex would refuse (1e400 reads as infinity)."""
     try:
-        data = canon.load(path)
-    except ValueError as e:
-        # canon refuses NaN without saying where. Parse again only to name the field.
-        with open(path, 'rb') as f:
-            raw = f.read()
         try:
-            bad = _non_finite(json.loads(raw.decode('utf-8')), '')
-        except ValueError:
-            bad = None
-        raise Refused(bad or 'file', 'not a finite number' if bad else str(e))
-    bad = _non_finite(data, '')
-    if bad:
-        raise Refused(bad, 'not a finite number')
+            data = canon.load(path)
+        except ValueError as e:
+            # canon refuses NaN without saying where. Parse again only to name the field.
+            with open(path, 'rb') as f:
+                raw = f.read()
+            try:
+                bad = _bad_number(json.loads(raw.decode('utf-8')), '')
+            except ValueError:
+                bad = None
+            raise Refused(*(bad or ('file', str(e))))
+        bad = _bad_number(data, '')
+        if bad:
+            raise Refused(*bad)
+        try:
+            canon.canonical_bytes(data)
+        except ValueError as e:
+            raise Refused('file', str(e))
+    except RecursionError:
+        raise Refused('file', 'nested too deeply')
     return data
 
 
@@ -114,6 +126,31 @@ class Body:
         self.names = [j['id'] for j in joints]
 
 
+def _model_text(folder, model):
+    """The model, from one plain file beside the body file, so that its hash covers all of it."""
+    name = _string(model['file'], 'model.file')
+    if name in ('.', '..') or any(c in name for c in '/\\:\0'):
+        raise Refused('model.file', 'must be the name of a file beside the body file')
+    full = os.path.join(folder, name)
+    if not os.path.isfile(full):
+        raise Refused('model.file', 'there is no such file beside the body file')
+    with open(full, 'rb') as f:
+        xml = f.read()
+    if hashlib.sha256(xml).hexdigest() != model['sha256']:
+        raise Refused('model.sha256', 'does not match the model file')
+    try:
+        text = xml.decode('utf-8')
+        if re.search('<!(?!--)', text):
+            raise Refused('model.file', 'may not hold a DOCTYPE or CDATA')
+        root = ElementTree.fromstring(text)
+    except (UnicodeDecodeError, ElementTree.ParseError) as e:
+        raise Refused('model.file', 'does not parse: %s' % e)
+    for part in root.iter():
+        if part.tag == 'include' or any(a.startswith('file') for a in part.attrib):
+            raise Refused('model.file', 'may not name another file (in <%s>)' % part.tag)
+    return text
+
+
 def load_body(path):
     d = _object(read(path), '', ('format', 'id', 'model', 'ticks_per_s', 'forward', 'phone', 'joints'))
     if d['format'] != BODY_FORMAT:
@@ -127,10 +164,7 @@ def load_body(path):
     _axes(phone['gyro'], 'phone.gyro', GYRO_AXES)
     _axes(phone['gravity'], 'phone.gravity', GRAVITY_AXES)
     model = _object(d['model'], 'model', ('file', 'sha256'))
-    with open(os.path.join(os.path.dirname(os.path.abspath(path)), _string(model['file'], 'model.file')), 'rb') as f:
-        xml = f.read()
-    if hashlib.sha256(xml).hexdigest() != model['sha256']:
-        raise Refused('model.sha256', 'does not match the model file')
+    xml = _model_text(os.path.dirname(os.path.abspath(path)), model)
 
     rows = _list(d['joints'], 'joints')
     for i, j in enumerate(rows):
@@ -159,8 +193,8 @@ def load_body(path):
     if sorted(j['out'] for j in rows) != list(range(len(rows))):
         raise Refused('joints.out', 'must count from 0 with no gaps or repeats')
     joints = sorted(rows, key=lambda j: j['out'])
-    _check_model(xml.decode('utf-8'), rows)
-    return Body(d, joints, xml.decode('utf-8'))
+    _check_model(xml, rows)
+    return Body(d, joints, xml)
 
 
 def _check_model(xml, rows):
@@ -189,6 +223,8 @@ def _check_model(xml, rows):
         if sum(1 for a in range(m.nu) if m.actuator_trntype[a] == mujoco.mjtTrn.mjTRN_JOINT
                and m.actuator_trnid[a][0] == jid) != 1:
             raise Refused(at, 'needs exactly one actuator in the model')
+        if any(not m.geom(g).name for g in range(m.ngeom) if m.geom_bodyid[g] == m.jnt_bodyid[jid]):
+            raise Refused(at, 'every shape on its body needs a name')
 
 
 class Walk:
@@ -198,7 +234,7 @@ class Walk:
         self.strides_per_s, self.joints, self.tip = data['strides_per_s'], data['joints'], data['tip']
         net = data.get('network')
         self.order = net['order'] if net else []
-        self.ticks = net['ticks'] if net else 0
+        self.ticks = int(net['ticks']) if net else 0
         self.layers = [(env.np.asarray(L['W'], dtype=float), env.np.asarray(L['b'], dtype=float))
                        for L in net['layers']] if net else []
 

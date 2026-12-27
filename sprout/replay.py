@@ -28,6 +28,8 @@ def read(path):
         raise ValueError('not a %s file' % FORMAT)
     if [r['tick'] for r in rows] != list(range(1, len(rows) + 1)) or (stop and stop['tick'] != len(rows) + 1):
         raise ValueError('ticks are not in order')
+    if any('stop' in r for r in rows):
+        raise ValueError('a stop is not the last line')
     return head, rows, stop
 
 
