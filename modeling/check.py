@@ -1,7 +1,7 @@
 """Model a bar and a block in CadQuery, measure them, and try the fit. Every size is in mm.
 
     python modeling/check.py --out DIR          exits 0 when every figure matches, 1 when anything is off
-    python modeling/check.py --tight    a socket too small for the tongue: exits 3
+    python modeling/check.py --tight            a socket too small for the tongue: prints the overlap, exits 3
 
 The bar has a round hole and a tongue on its end; the block has a socket the tongue slides into.
 """
@@ -26,7 +26,7 @@ SIDES = (">X", "<X", ">Y", "<Y")
 APART_IN_PICTURE = 25
 EDGES_OF_BOTH_PARTS = 27 + 24
 
-# The CadQuery calls a model may rely on. test_check.py shows that the check fails without any one of them.
+# The CadQuery calls a model may rely on. test_check.py shows that the check fails when any one of them stops working.
 CALLS = (
     (cq.Workplane, "box"),
     (cq.Workplane, "faces"),
@@ -39,7 +39,6 @@ CALLS = (
     (cq.Workplane, "cut"),
     (cq.Workplane, "intersect"),
     (cq.Workplane, "val"),
-    (cq.Shape, "intersect"),
     (cq.Shape, "Volume"),
     (cq.Shape, "BoundingBox"),
     (cq.Shape, "distance"),
@@ -84,7 +83,7 @@ def volume(part):
 
 
 def overlap(bar, block):
-    return bar.val().intersect(block.val()).Volume()
+    return volume(bar.intersect(block))
 
 
 def side_gap(bar, block, side):
