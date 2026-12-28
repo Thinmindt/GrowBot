@@ -14,10 +14,14 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # The kit's own pins (train/requirements.txt).
 VERSIONS = {'mujoco': '4.0.1', 'numpy': '2.0.2'}
 
-# sha256 of every kit file imported, converted or compared against (kit at 68f0757, CRLF read as LF).
+# sha256 of every kit file imported, converted or compared against (kit at f4c8635, CRLF read as LF).
 PINS = {
     'train/env.py':
         '5d33987acb72dec418aeb9b483e546db74ae6da19415c74f4268456b685c4bfb',
+    'train/gb.py':
+        'c1e3a40c23ccec3c3fb3b5b49ab23a0c971f1e5471c31144c6e9ff2b1bbce1f9',
+    'train/tools/model_equal.py':
+        '1f379b1639fde4288ab4dc37301db0aa05774eda345d4e0b21a9fb383e8d7a72',
     'train/canon.py':
         'e1c39cff0be9449a1b1b66f2366d9f25395e7246ffc745097518fe2ecae3a67b',
     'body/stock/body.json':
