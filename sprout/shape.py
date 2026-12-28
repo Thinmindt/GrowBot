@@ -132,28 +132,37 @@ def score(path, pick=PICK, report=REPORT, grid=GRID):
     """Print the modeled walk of a numbers file's body beside stock's, and return the reported episodes."""
     stock = env.load_body(gb.STOCK_DIR)
     stock_rhythm = stock['seeds']['forward']
-    with tempfile.TemporaryDirectory() as tmp:
-        body = env.load_body(build(path, tmp))
+    tried = [(t, s, h) for t in grid[0] for s in grid[1] for h in grid[2]]
 
-        def rank(rhythm):
-            s = gb.summary(rows(body, rhythm, pick))
+    def scaled(multiples):
+        return gb.scaled_seed(stock_rhythm, *multiples, 1.0)
+
+    def best(body):
+        def rank(multiples):
+            s = gb.summary(rows(body, scaled(multiples), pick))
             return -s['falls'], s['mean']
-        tried = [(t, s, h) for t in grid[0] for s in grid[1] for h in grid[2]]
-        best = max(tried, key=lambda m: rank(gb.scaled_seed(stock_rhythm, *m, 1.0)))
+        return max(tried, key=rank)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        new = env.load_body(build(path, tmp))
+        # Both bodies get the same search, so a picked score doesn't credit the shape with what tuning gives.
+        picks = {'stock_picked': best(stock), 'picked': best(new)}
         result = {'stock': rows(stock, stock_rhythm, report),
-                  'built': rows(body, stock_rhythm, report),
-                  'picked': rows(body, gb.scaled_seed(stock_rhythm, *best, 1.0), report)}
+                  'built': rows(new, stock_rhythm, report),
+                  'stock_picked': rows(stock, scaled(picks['stock_picked']), report),
+                  'picked': rows(new, scaled(picks['picked']), report)}
 
     name = os.path.basename(path)
     print('turning resistance is an estimate (a print isn\'t evenly solid); plus = screen-forward')
-    print('rhythm picked from %d on %d seeds: tempo x%g, stride x%g, stance x%g; scores below are on %d fresh seeds'
-          % ((len(tried), len(pick)) + best + (len(report),)))
+    print('each body\'s rhythm is picked from %d on %d seeds; scores are on %d fresh seeds'
+          % (len(tried), len(pick), len(report)))
     for key, label in (('stock', 'stock body, stock rhythm'), ('built', 'new body, stock rhythm'),
-                       ('picked', 'new body, picked rhythm')):
+                       ('stock_picked', 'stock body, picked rhythm'), ('picked', 'new body, picked rhythm')):
         cm = [r['forward_cm'] for r in result[key]]
         s = gb.summary(result[key])
-        print('modeled  %s  %-25s median %+.1f cm/10 s (range %+.1f to %+.1f), %d of %d fell'
-              % (name, label, s['median'], min(cm), max(cm), s['falls'], s['n']))
+        rhythm = '  (tempo x%g, stride x%g, stance x%g)' % picks[key] if key in picks else ''
+        print('modeled  %s  %-25s median %+.1f cm/10 s (range %+.1f to %+.1f), %d of %d fell%s'
+              % (name, label, s['median'], min(cm), max(cm), s['falls'], s['n'], rhythm))
     return result
 
 

@@ -207,33 +207,35 @@ SMALL = dict(pick=shape.PICK[:2], report=shape.REPORT[:4], grid=((0.8, 1.0), (1.
 def c7(tmp):
     r, _ = scored(tmp, STOCK_NUMBERS, **SMALL)
     print('  stock numbers, stock rhythm: %s' % [round(x['forward_cm'], 3) for x in r['built']])
-    assert r['built'] == r['stock']
+    assert r['built'] == r['stock'] and r['picked'] == r['stock_picked']
 
     calls, rows = [], shape.rows
     stock_hz = env.load_body(gb.STOCK_DIR)['seeds']['forward']['hz']
 
-    def made_up_rows(body, rhythm, seeds):     # the slower tempo goes further but falls
+    def made_up_rows(body, rhythm, seeds):     # slower than stock goes furthest but falls; faster beats stock's
         calls.append((rhythm['hz'], list(seeds)))
-        falls = rhythm['hz'] < stock_hz
-        return [dict(seed=s, forward_cm=50.0 if falls else 10.0, lateral_cm=0.0, yaw_deg=0.0, fell=falls) for s in seeds]
+        falls, hz = rhythm['hz'] < stock_hz, rhythm['hz']
+        cm = 50.0 if falls else 30.0 if hz > stock_hz else 10.0
+        return [dict(seed=s, forward_cm=cm, lateral_cm=0.0, yaw_deg=0.0, fell=falls) for s in seeds]
     shape.rows = made_up_rows
     try:
-        r, out = scored(tmp, write(tmp, CASE), **SMALL)
+        r, out = scored(tmp, write(tmp, CASE), **dict(SMALL, grid=((0.8, 1.0, 1.2), (1.0,), (1.0,))))
     finally:
         shape.rows = rows
     pick, report = list(SMALL['pick']), list(SMALL['report'])
     tried = [hz for hz, seeds in calls if seeds == pick]
     print('  %d rhythms tried on seeds %s; %s' % (len(tried), pick, out.strip().splitlines()[-1]))
-    assert len(tried) == 2 and not set(shape.PICK) & set(shape.REPORT)
-    assert [x['seed'] for x in r['picked']] == report and not any(x['fell'] for x in r['picked'])
-    assert 'range +10.0 to +10.0' in out
+    assert len(tried) == 6 and not set(shape.PICK) & set(shape.REPORT)     # 3 rhythms for each of 2 bodies
+    for key, cm in (('stock', 10.0), ('built', 10.0), ('stock_picked', 30.0), ('picked', 30.0)):
+        assert [(x['seed'], x['forward_cm']) for x in r[key]] == [(s, cm) for s in report], key
+    assert 'range +30.0 to +30.0' in out
 
 
 def c8(tmp):
     _, out = scored(tmp, write(tmp, CASE), **SMALL)
     scores = [line for line in out.splitlines() if 'cm/10 s' in line]
     print('  ' + '\n  '.join(out.splitlines()))
-    assert len(scores) == 3 and all('modeled' in s and 'made-up.json' in s for s in scores)
+    assert len(scores) == 4 and all('modeled' in s and 'made-up.json' in s for s in scores)
     assert 'estimate' in out
 
 
