@@ -1,7 +1,9 @@
 """Model a bar and a block in CadQuery, measure them, and try the fit. Every size is in mm.
 
-    python modeling/check.py --out DIR          exits 0 when every figure matches, 1 when anything is off
-    python modeling/check.py --tight            a socket too small for the tongue: prints the overlap, exits 3
+    python modeling/check.py --out DIR    measures the parts, writes their files to DIR, tries the fit
+    python modeling/check.py --tight      tries a socket too small for the tongue
+
+It exits 0 when the parts fit, 3 when they overlap, and 1 when a figure is off or CadQuery itself broke.
 
 The bar has a round hole and a tongue on its end; the block has a socket the tongue slides into.
 """
