@@ -55,9 +55,9 @@ class CheckTest(unittest.TestCase):
     def test_every_listed_call_is_covered(self):
         for owner, name in check.CALLS:
             does_nothing = mock.patch.object(owner, name, lambda first, *args, **kwargs: first)
-            with self.subTest(call=name), does_nothing, self.assertRaises((Exception, SystemExit)):
-                run()
-
-
-if __name__ == "__main__":
-    unittest.main()
+            with self.subTest(call=f"{owner.__name__}.{name}"), does_nothing:
+                try:
+                    code, _ = run()
+                except (Exception, SystemExit):
+                    continue
+                self.assertNotEqual(code, 0)

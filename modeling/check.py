@@ -39,6 +39,7 @@ CALLS = (
     (cq.Workplane, "cut"),
     (cq.Workplane, "intersect"),
     (cq.Workplane, "val"),
+    (cq.Shape, "intersect"),
     (cq.Shape, "Volume"),
     (cq.Shape, "BoundingBox"),
     (cq.Shape, "distance"),
