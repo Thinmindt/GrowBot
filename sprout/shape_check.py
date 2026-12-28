@@ -7,7 +7,6 @@ import copy
 import io
 import json
 import os
-import shutil
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
@@ -187,41 +186,29 @@ def c5(tmp):
 
 def c6(tmp):
     bodies = tempfile.mkdtemp(dir=tmp)
-    seen, gate = [], shape.gate
+    seen, moves, gate, rename = [], [], shape.gate, os.rename
 
     def spy(folder):
         seen.append((folder, os.listdir(bodies)))
         gate(folder)
-    shape.gate = spy
+
+    def move(src, dst):
+        moves.append((sorted(os.listdir(src)), dst))
+        rename(src, dst)
+    shape.gate, os.rename = spy, move
     try:
         folder = shape.build(write(tmp, CASE), bodies)
     finally:
-        shape.gate = gate
+        shape.gate, os.rename = gate, rename
     (aside, during), = seen
     print('  checked in %s while body/ held %s; then moved to %s' % (aside, during, folder))
     assert not aside.startswith(bodies) and during == [] and os.listdir(bodies) == ['made-up']
+    assert moves == [(['body.json', 'body.xml', 'seeds.json'], folder)]   # one rename: never a part of a folder
 
     first = attributes(folder)
     got = reason(lambda: shape.build(write(tmp, dict(CASE, phone_g=231)), bodies))
     print('  second build: %s' % got)
     assert 'already exists' in got and attributes(folder) == first
-
-    bodies, copytree = tempfile.mkdtemp(dir=tmp), shutil.copytree
-
-    def interrupted(src, dst):
-        def one_file(a, b):
-            shutil.copy2(a, b)
-            raise KeyboardInterrupt
-        return copytree(src, dst, copy_function=one_file)
-    shutil.copytree = interrupted
-    try:
-        with contextlib.suppress(KeyboardInterrupt):
-            shape.build(write(tmp, CASE), bodies)
-    finally:
-        shutil.copytree = copytree
-    left = {name: sorted(os.listdir(os.path.join(bodies, name))) for name in os.listdir(bodies)}
-    print('  interrupted while publishing, body/ holds %s' % left)
-    assert all(files == ['body.json', 'body.xml', 'seeds.json'] for files in left.values())
 
 
 def scored(tmp, path, **kw):
