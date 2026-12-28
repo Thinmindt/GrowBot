@@ -1,6 +1,7 @@
 """A model's weight and balance, as a body folder for the kit, and its walking score.
 
-  python -m sprout.shape build NUMBERS.json    body/NUMBERS/, only if the kit accepts it; never overwrites
+  python -m sprout.shape build NUMBERS.json    body/NUMBERS/, only if the kit accepts it; never overwrites.
+                                               NUMBERS is a body name: lowercase letters, digits, dashes
   python -m sprout.shape score NUMBERS.json    a modeled walking score; body/ is not touched
 
 The numbers file (sprout/numbers/kit-stock.json is stock's). Grams, millimetres, g*mm^2. Axes as in
@@ -27,7 +28,6 @@ import argparse
 import contextlib
 import io
 import os
-import shutil
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
@@ -52,6 +52,8 @@ def fit_box(parts):
     """One solid box with the parts' total weight, balance point and turning resistance, as geom attributes."""
     weights = np.array([p['weight_g'] for p in parts], float)
     points = np.array([p['balance_mm'] for p in parts], float)
+    if not (weights > 0).all():
+        raise ValueError('every part needs a weight_g above 0')
     total = weights.sum()
     centre = weights @ points / total
     tensor = np.zeros((3, 3))
@@ -114,11 +116,19 @@ def gate(folder):
 def build(path, bodies=gb.BODY_DIR):
     """The numbers file's body as bodies/<file name>. Made aside, so a refused body leaves nothing there."""
     name = os.path.splitext(os.path.basename(path))[0]
-    with tempfile.TemporaryDirectory() as tmp:
+    dest = os.path.join(bodies, name)
+    if not gb.NAME_RE.match(name):
+        raise ValueError('the file name must be 1 to 32 lowercase letters, digits or dashes, starting with a letter '
+                         'or digit: %s' % name)
+    if os.path.exists(dest):
+        raise ValueError('body/%s already exists; remove it or rename the numbers file' % name)
+    # Beside body/, on its filesystem, so one rename publishes the whole folder or none of it.
+    with tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.abspath(bodies))) as tmp:
         folder = os.path.join(tmp, name)
         make(canon.load(path), folder)
         gate(folder)
-        return shutil.copytree(folder, os.path.join(bodies, name))
+        os.rename(folder, dest)
+    return dest
 
 
 def rows(body, rhythm, seeds):
@@ -156,13 +166,21 @@ def score(path, pick=PICK, report=REPORT, grid=GRID):
     print('turning resistance is an estimate (a print isn\'t evenly solid); plus = screen-forward')
     print('each body\'s rhythm is picked from %d on %d seeds; scores are on %d fresh seeds'
           % (len(tried), len(pick), len(report)))
-    for key, label in (('stock', 'stock body, stock rhythm'), ('built', 'new body, stock rhythm'),
-                       ('stock_picked', 'stock body, picked rhythm'), ('picked', 'new body, picked rhythm')):
+    for key, label, other in (('stock', 'stock body, stock rhythm', None), ('built', 'new body, stock rhythm', 'stock'),
+                              ('stock_picked', 'stock body, picked rhythm', None),
+                              ('picked', 'new body, picked rhythm', 'stock_picked')):
         cm = [r['forward_cm'] for r in result[key]]
         s = gb.summary(result[key])
-        rhythm = '  (tempo x%g, stride x%g, stance x%g)' % picks[key] if key in picks else ''
-        print('modeled  %s  %-25s median %+.1f cm/10 s (range %+.1f to %+.1f), %d of %d fell%s'
-              % (name, label, s['median'], min(cm), max(cm), s['falls'], s['n'], rhythm))
+        more = ''
+        if other:
+            d = gb.paired(result[key], result[other])
+            more += ', new minus stock %+.1f cm (95%% CI %+.1f to %+.1f)' % (d['mean'], d['lo'], d['hi'])
+        if key in picks:
+            more += '  (tempo x%g, stride x%g, stance x%g)' % picks[key]
+        print('modeled  %s  %-25s bench floor: mean %+.1f (median %+.1f) cm/10 s (range %+.1f to %+.1f), '
+              '%d of %d fell, drift %.1f cm, turn %.0f deg%s'
+              % (name, label, s['mean'], s['median'], min(cm), max(cm), s['falls'], s['n'], s['drift'], s['turn'],
+                 more))
     return result
 
 
@@ -178,7 +196,7 @@ def main():
             score(a.numbers)
     except KeyError as e:
         sys.exit('refused: the numbers file is missing %s' % e)
-    except ValueError as e:
+    except (OSError, ValueError) as e:
         sys.exit('refused: %s' % e)
 
 

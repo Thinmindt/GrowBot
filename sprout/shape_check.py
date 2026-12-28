@@ -7,6 +7,7 @@ import copy
 import io
 import json
 import os
+import shutil
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
@@ -36,7 +37,7 @@ CASE = {
          'inertia_gmm2': [130000, 30000, 150000, 2000, -3000, 1000],
          'hull_mm': [[x, y, z] for x in (-85, 85) for y in (-39, 39) for z in (-18, 9)]},
         {'name': 'board', 'weight_g': 45, 'balance_mm': [40, 9, -8],
-         'inertia_gmm2': [5000, 6000, 9000, 0, 0, 0], 'hull_mm': []}]}
+         'inertia_gmm2': [5000, 6000, 9000, 0, 0, 0], 'hull_mm': [[30, 1, -12], [50, 2, -11], [40, 17, -4]]}]}
 
 
 def write(folder, numbers, name='made-up'):
@@ -124,6 +125,8 @@ def c4(tmp):
     folder = built(tmp, CASE)
     assert env.selftest(folder, verbose=False), 'the kit self-test failed'
     assert env.load_body(folder)['json']['name'] == 'made-up'     # the kit's output and walk files use it
+    vertex = [float(v) for v in attributes(folder)['mesh', 'tray_hull', 'vertex'].split()]
+    assert np.allclose(vertex, [v / 1000 for p in CASE['parts'] for point in p['hull_mm'] for v in point])
 
 
 def reason(action):
@@ -143,11 +146,11 @@ def build_command(path):
 
 
 def c5(tmp):
-    def refused_build(change, word):
+    def refused_build(change, word, name='refused'):
         numbers = copy.deepcopy(CASE)
         change(numbers)
         before = os.listdir(gb.BODY_DIR)
-        got = reason(lambda: build_command(write(tmp, numbers, 'refused')))
+        got = reason(lambda: build_command(write(tmp, numbers, name)))
         print('  %s' % got)
         assert got.startswith('refused: ') and word in got and os.listdir(gb.BODY_DIR) == before, word
 
@@ -171,6 +174,11 @@ def c5(tmp):
     refused_build(lambda n: n['battery_mm'].__setitem__(0, 40), 'batteries')
     refused_build(lambda n: n['parts'][1].pop('weight_g'), 'weight_g')
     refused_build(lambda n: n['parts'][1].update(inertia_gmm2=[1, 1, 10**9, 0, 0, 0]), 'no real box')
+    refused_build(lambda n: n['parts'][1].update(weight_g=-5), 'weight_g')
+    refused_build(lambda n: None, 'lowercase', 'My_Case')
+    got = reason(lambda: build_command(os.path.join(tmp, 'absent.json')))
+    print('  %s' % got)
+    assert got.startswith('refused: ') and 'absent.json' in got
     refused_folder(add_geom('leg_left', 'toe'), 'stock structure')
     refused_folder(add_geom('base_body', 'extra'), 'stock structure')
     refused_folder(lambda root: ET.SubElement(root.find('.//body[@name="base_body"]'), 'inertial', pos='0 0 0',
@@ -193,6 +201,28 @@ def c6(tmp):
     print('  checked in %s while body/ held %s; then moved to %s' % (aside, during, folder))
     assert not aside.startswith(bodies) and during == [] and os.listdir(bodies) == ['made-up']
 
+    first = attributes(folder)
+    got = reason(lambda: shape.build(write(tmp, dict(CASE, phone_g=231)), bodies))
+    print('  second build: %s' % got)
+    assert 'already exists' in got and attributes(folder) == first
+
+    bodies, copytree = tempfile.mkdtemp(dir=tmp), shutil.copytree
+
+    def interrupted(src, dst):
+        def one_file(a, b):
+            shutil.copy2(a, b)
+            raise KeyboardInterrupt
+        return copytree(src, dst, copy_function=one_file)
+    shutil.copytree = interrupted
+    try:
+        with contextlib.suppress(KeyboardInterrupt):
+            shape.build(write(tmp, CASE), bodies)
+    finally:
+        shutil.copytree = copytree
+    left = {name: sorted(os.listdir(os.path.join(bodies, name))) for name in os.listdir(bodies)}
+    print('  interrupted while publishing, body/ holds %s' % left)
+    assert all(files == ['body.json', 'body.xml', 'seeds.json'] for files in left.values())
+
 
 def scored(tmp, path, **kw):
     out = io.StringIO()
@@ -212,11 +242,18 @@ def c7(tmp):
     calls, rows = [], shape.rows
     stock_hz = env.load_body(gb.STOCK_DIR)['seeds']['forward']['hz']
 
-    def made_up_rows(body, rhythm, seeds):     # slower than stock goes furthest but falls; faster beats stock's
+    def made_up_rows(body, rhythm, seeds):
+        # Slower than stock goes furthest on the stock body but falls, faster is its best; the new body is
+        # best slower and falls faster. The seeds spread the distances so mean, median and range all differ.
         calls.append((rhythm['hz'], list(seeds)))
-        falls, hz = rhythm['hz'] < stock_hz, rhythm['hz']
-        cm = 50.0 if falls else 30.0 if hz > stock_hz else 10.0
-        return [dict(seed=s, forward_cm=cm, lateral_cm=0.0, yaw_deg=0.0, fell=falls) for s in seeds]
+        new, hz = body['json']['name'] == 'made-up', rhythm['hz']
+        falls = hz > stock_hz if new else hz < stock_hz
+        if new:
+            base, scale, lateral, yaw = (4.0 if hz == stock_hz else 20.0 if hz < stock_hz else 60.0), 2, -2.0, -7.0
+        else:
+            base, scale, lateral, yaw = (10.0 if hz == stock_hz else 30.0 if hz > stock_hz else 50.0), 1, 1.0, 3.0
+        return [dict(seed=s, forward_cm=base + scale * (0, 1, 2, 9)[i], lateral_cm=lateral, yaw_deg=yaw,
+                     fell=falls) for i, s in enumerate(seeds)]
     shape.rows = made_up_rows
     try:
         r, out = scored(tmp, write(tmp, CASE), **dict(SMALL, grid=((0.8, 1.0, 1.2), (1.0,), (1.0,))))
@@ -224,11 +261,20 @@ def c7(tmp):
         shape.rows = rows
     pick, report = list(SMALL['pick']), list(SMALL['report'])
     tried = [hz for hz, seeds in calls if seeds == pick]
-    print('  %d rhythms tried on seeds %s; %s' % (len(tried), pick, out.strip().splitlines()[-1]))
+    print('  %d rhythms tried on seeds %s' % (len(tried), pick))
     assert len(tried) == 6 and not set(shape.PICK) & set(shape.REPORT)     # 3 rhythms for each of 2 bodies
-    for key, cm in (('stock', 10.0), ('built', 10.0), ('stock_picked', 30.0), ('picked', 30.0)):
-        assert [(x['seed'], x['forward_cm']) for x in r[key]] == [(s, cm) for s in report], key
-    assert 'range +30.0 to +30.0' in out
+    assert all([x['seed'] for x in r[key]] == report for key in r)
+    want = [
+        'stock body, stock rhythm  bench floor: mean +13.0 (median +11.5) cm/10 s (range +10.0 to +19.0), '
+        '0 of 4 fell, drift 1.0 cm, turn 3 deg',
+        'new body, stock rhythm    bench floor: mean +10.0 (median +7.0) cm/10 s (range +4.0 to +22.0), '
+        '0 of 4 fell, drift 2.0 cm, turn 7 deg, new minus stock -3.0 cm (95% CI -9.5 to +3.5)',
+        'stock body, picked rhythm bench floor: mean +33.0 (median +31.5) cm/10 s (range +30.0 to +39.0), '
+        '0 of 4 fell, drift 1.0 cm, turn 3 deg  (tempo x1.2, stride x1, stance x1)',
+        'new body, picked rhythm   bench floor: mean +26.0 (median +23.0) cm/10 s (range +20.0 to +38.0), '
+        '0 of 4 fell, drift 2.0 cm, turn 7 deg, new minus stock -7.0 cm (95% CI -13.5 to -0.5)'
+        '  (tempo x0.8, stride x1, stance x1)']
+    assert out.splitlines()[-4:] == ['modeled  made-up.json  ' + line for line in want], out
 
 
 def c8(tmp):
