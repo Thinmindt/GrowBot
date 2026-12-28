@@ -14,7 +14,8 @@ the agent can build a part, measure it, and see whether two parts fit. It change
 ## Install
 
 It needs Docker and an image with Python 3.11, `python3-venv` and `libGL.so.1` (Debian's `libgl1`). Give it a folder
-that doesn't exist yet; the environment takes about 1.8 GB.
+that doesn't exist yet; the environment takes about 1.8 GB. Run it from a Linux checkout: git on Windows may write
+these files with line endings that bash refuses (`set: pipefail: invalid option name`).
 
 ```bash
 bash modeling/install.sh IMAGE NEW_FOLDER
