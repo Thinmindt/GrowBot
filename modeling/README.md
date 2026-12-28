@@ -9,19 +9,19 @@ the agent can build a part, measure it, and see whether two parts fit. It change
 | [requirements.txt](requirements.txt) | CadQuery and every package it needs, each pinned to one version and one file hash |
 | [install.sh](install.sh) | builds the environment in a throwaway container |
 | [check.py](check.py) | models two parts, checks their sizes, fit and files; `CALLS` lists the CadQuery calls it covers |
-| [test_check.py](test_check.py) | shows that the check fails on a wrong part, a wrong file or a missing CadQuery call |
+| [test_check.py](test_check.py) | shows that the check fails on a wrong part, a wrong file or a CadQuery call that does nothing |
 
 ## Install
 
 It needs Docker and an image with Python 3.11, `python3-venv` and `libGL.so.1` (Debian's `libgl1`). Give it a folder
-that doesn't exist yet; the environment takes about 1.8 GB. Run it from a Linux checkout: git on Windows may write
+that doesn't exist yet (after a failed install, delete it first); the environment takes about 1.8 GB. Run it from a Linux checkout: git on Windows may write
 these files with line endings that bash refuses (`set: pipefail: invalid option name`).
 
 ```bash
 bash modeling/install.sh IMAGE NEW_FOLDER
 ```
 
-A package's own code never runs on the host: only ready-built wheels are accepted, and pip refuses a file whose hash
+A package's own code never runs on the host: pip runs in the container, accepts only ready-built wheels, and refuses a file whose hash
 isn't in `requirements.txt`. The hashes show you got the same files as last time, not that the files are safe.
 Mount the folder read-only at `/workspace/extra/modeling`; that is what keeps the agent from changing it.
 
@@ -30,7 +30,7 @@ known flaws with no fix listed (read 2026-12-28).
 
 ## Check
 
-Run both inside a container that has the folder mounted, never on the host: after installing, and again after any
+Run both from this repository's root, inside a container that has the folder mounted, never on the host: after installing, and again after any
 version change.
 
 ```bash
@@ -38,8 +38,9 @@ version change.
 /workspace/extra/modeling/bin/python -m unittest discover modeling
 ```
 
-The first prints what it measured beside what it wanted, with the sizes and volumes worked out by hand, and writes
-`bar.step`, `bar.stl` and `bar-and-block.svg` to `DIR`. Its exit code is 0 when the parts fit, 3 when they overlap (try
+The first prints what it measured beside what it wanted, and writes `bar.step`, `bar.stl` and `bar-and-block.svg` to
+`DIR`, a folder that exists. The parts' sizes and volumes were worked out by hand; the STEP and STL volumes are compared
+with the bar's own. Its exit code is 0 when the parts fit, 3 when they overlap (try
 `--tight`), and 1 when a figure is off or CadQuery itself broke. The 0.2 mm gap is only a test value.
 
 ## Change a version
