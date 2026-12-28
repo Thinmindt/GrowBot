@@ -23,21 +23,22 @@ bash modeling/install.sh IMAGE NEW_FOLDER
 
 A package's own code never runs on the host: only ready-built wheels are accepted, and pip refuses a file whose hash
 isn't in `requirements.txt`. The hashes show you got the same files as last time, not that the files are safe.
-Mount the folder read-only at `/workspace/extra/modeling`. The environment has no pip, so nothing can be added to it.
+Mount the folder read-only at `/workspace/extra/modeling`; that is what keeps the agent from changing it.
 
 **Open only STEP and STL files you or someone you trust made.** The readers in CadQuery's geometry kernel have
 known flaws with no fix listed (read 2026-12-28).
 
 ## Check
 
-Run both after installing, and again after any version change:
+Run both inside a container that has the folder mounted, never on the host: after installing, and again after any
+version change.
 
 ```bash
 /workspace/extra/modeling/bin/python modeling/check.py --out DIR
 /workspace/extra/modeling/bin/python -m unittest discover modeling
 ```
 
-The first prints each figure beside the one worked out by hand, and writes `bar.step`, `bar.stl` and
+The first prints what it measured beside what it wanted, the sizes and volumes worked out by hand, and writes `bar.step`, `bar.stl` and
 `bar-and-block.svg` to `DIR`. Its exit code is 0 when the parts fit, 3 when they overlap (try `--tight`), and 1 when a
 figure is off or CadQuery itself broke. The 0.2 mm gap is only a test value.
 
@@ -61,4 +62,5 @@ Then install into a new folder and run the check. If pip finds no wheel for a pa
 ## Licenses
 
 CadQuery is Apache-2.0. Its geometry kernel, OCCT, is LGPL 2.1 with an exception; the `cadquery-ocp` package that
-carries it names only Apache-2.0. CasADi is LGPL 3 or later. Nothing here is copied into this repository.
+carries it names only Apache-2.0. CasADi is LGPL 3 or later. NLopt's package says MIT, but its compiled library is
+LGPL 2.1 or later. None of these packages is copied into this repository.

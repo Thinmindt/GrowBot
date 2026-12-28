@@ -164,8 +164,10 @@ def check_files(bar, block, out):
     expect("STL, mm3", mesh_volume(triangles), volume(bar), 1)
 
     cq.exporters.export(pulled_apart(bar, block), str(picture), opt={"projectionDir": (1, -1, 0.5)})
-    drawn = min(lines_in_picture(picture), EDGES_OF_BOTH_PARTS)
-    expect("edges drawn in the picture", drawn, EDGES_OF_BOTH_PARTS, 0)
+    lines = lines_in_picture(picture)
+    print(f"lines in the picture: {lines}, wanted at least {EDGES_OF_BOTH_PARTS}, one for each edge of the two parts")
+    if lines < EDGES_OF_BOTH_PARTS:
+        sys.exit(f"FAIL picture: {lines} lines are too few to show both parts")
     print(f"wrote {step}, {stl} and {picture}")
 
 

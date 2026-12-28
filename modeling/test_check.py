@@ -30,7 +30,7 @@ class CheckTest(unittest.TestCase):
 
     def test_tight_socket_overlaps(self):
         code, printed = run("--tight")
-        self.assertEqual(code, check.OVERLAPS)
+        self.assertEqual(code, 3)
         self.assertIn("129.6 mm3", printed)
 
     def test_parts_standing_apart_do_not_fit(self):
@@ -46,7 +46,7 @@ class CheckTest(unittest.TestCase):
             "STEP read back": mock.patch.object(cq.importers, "importStep", lambda path: check.make_block(0)),
             "STL edges": mock.patch.object(check, "read_stl", lambda path: read_stl(path)[1:]),
             "STL, mm3": mock.patch.object(cq.exporters, "export", partial(cq.exporters.export, angularTolerance=0.7)),
-            "edges drawn": mock.patch.object(check, "pulled_apart", lambda bar, block: bar),
+            "picture": mock.patch.object(check, "pulled_apart", lambda bar, block: bar),
         }
         for name, patch in wrong.items():
             with self.subTest(name), patch, self.assertRaisesRegex(SystemExit, f"FAIL {name}"):
