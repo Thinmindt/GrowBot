@@ -38,9 +38,9 @@ version change.
 /workspace/extra/modeling/bin/python -m unittest discover modeling
 ```
 
-The first prints what it measured beside what it wanted, the sizes and volumes worked out by hand, and writes `bar.step`, `bar.stl` and
-`bar-and-block.svg` to `DIR`. Its exit code is 0 when the parts fit, 3 when they overlap (try `--tight`), and 1 when a
-figure is off or CadQuery itself broke. The 0.2 mm gap is only a test value.
+The first prints what it measured beside what it wanted, with the sizes and volumes worked out by hand, and writes
+`bar.step`, `bar.stl` and `bar-and-block.svg` to `DIR`. Its exit code is 0 when the parts fit, 3 when they overlap (try
+`--tight`), and 1 when a figure is off or CadQuery itself broke. The 0.2 mm gap is only a test value.
 
 ## Change a version
 
