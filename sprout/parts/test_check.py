@@ -184,9 +184,10 @@ class Ready(Parts):
 
 
 class DontPrint(Parts):
-    def assert_no(self, reason, *names):
+    def assert_no(self, reason, *names, crashed=False):
         code, answer = self.run_check(*names or ("bar", "block"))
         self.assertEqual((code, answer.splitlines()[0]), (1, "don't print"), answer)
+        self.assertEqual("the check crashed" in answer, crashed, answer)
         noes = [line for line in answer.splitlines() if line.startswith("no: ")]
         self.assertTrue(any(reason in line for line in noes), answer)
         return noes
@@ -199,7 +200,8 @@ class DontPrint(Parts):
 
     def test_a_volume_just_outside_its_limit(self):
         self.hollow_block_stl(1.39)  # 5.4 mm3 less than 5172.8, over 0.1%
-        self.assert_no("block STL volume", "block")
+        noes = self.assert_no("block STL volume", "block")
+        self.assertEqual(len(noes), 1, noes)
 
     def test_a_part_just_outside_the_printer(self):
         self.rod(256.1)
@@ -240,8 +242,7 @@ class DontPrint(Parts):
     def test_a_no_found_before_a_crash(self):
         self.listing["parts"]["block"]["overall"] = [21.4, 13.4]
         self.listing["parts"]["bar"]["overall"] = [22, 13, 35]
-        self.assert_no("bar overall size is 21, 13, 35, not 22, 13, 35", "bar", "block")
-        self.assertIn("could not check: the check crashed: ", (self.out / "list.answer.txt").read_text())
+        self.assert_no("bar overall size is 21, 13, 35, not 22, 13, 35", "bar", "block", crashed=True)
 
     def test_a_no_found_before_the_time_limit(self):
         self.test_a_hole_in_the_mesh()
@@ -282,7 +283,8 @@ class DontPrint(Parts):
             ("slices", {"z": 50, "size": [15, 7]}, "bar: there is no material at z 50"),
             ("holes", {"axis": "y", "center": [0, 0, 10], "diameter": 3.2}, "diameter is 3, 3, 3, 3, not 3.2"),
             ("holes", {"axis": "y", "center": [0, 0, 10.2], "diameter": 3}, "centre is 0, 0, 10, not 0, 0, 10.2"),
-            ("holes", {"axis": "y", "center": [0, 0, 30], "diameter": 3}, "there is no hole there"),
+            ("holes", {"axis": "y", "center": [0, 0, 30], "diameter": 3}, "there is no hole there"),  # material
+            ("holes", {"axis": "y", "center": [0, 0, 40], "diameter": 3}, "there is no hole there"),  # open air
         )
         for kind, entry, reason in wrong:
             with self.subTest(reason):
@@ -298,6 +300,11 @@ class DontPrint(Parts):
     def test_an_overlap(self):
         self.write_parts(block_solid=block(gap=-0.2))
         self.assert_no("block overlaps its mating part")
+
+    def test_an_overlap_just_over_its_limit(self):
+        self.listing["parts"]["block"]["fits"]["move"] = [40, 0, 43.999]  # 0.26 mm3 shared, every gap still in
+        noes = self.assert_no("block overlaps its mating part", "block")
+        self.assertEqual(len(noes), 1, noes)
 
     def test_a_wrong_gap(self):
         self.write_parts(block_solid=block(gap=0.4))
@@ -315,11 +322,6 @@ class DontPrint(Parts):
     def test_an_stl_shifted_from_its_solid(self):
         block().translate(cq.Vector(0.5, 0, 0)).exportStl(str(self.folder / "block.stl"))
         noes = self.assert_no("block STL balance point")
-        self.assertEqual(len(noes), 1, noes)
-
-    def test_an_stl_with_another_volume(self):
-        self.hollow_block_stl(2)
-        noes = self.assert_no("block STL volume")
         self.assertEqual(len(noes), 1, noes)
 
     def test_an_stl_with_another_outer_size(self):
@@ -361,6 +363,7 @@ class NotChecked(Parts):
                 self.write_parts()
                 place(self.listing)["holse"] = 1
                 self.assert_not_checked(f"an entry the check doesn't know: 'holse' in a {kind}\n", "bar")
+                self.assertNotIn("measured ", (self.out / "list.answer.txt").read_text())
 
     def test_a_mating_part_in_its_own_file_already_where_it_sits(self):
         mate = self.folder / "mate.step"
@@ -374,7 +377,7 @@ class NotChecked(Parts):
             gap["faces"][1] = [x + 40, -y, 44 - z]
         code, answer = self.run_check("block")
         self.assertEqual(code, 0, answer)
-        cq.exporters.export(cube(5, 0, 0, 0), str(mate))
+        mate.write_text("no longer a STEP file")  # not opened: opening it would be a crash
         self.assert_not_checked("mate.step changed since its hash was written down", "block")
 
     def test_a_process_that_dies_without_a_word(self):
@@ -445,10 +448,6 @@ class NotChecked(Parts):
 
     def test_a_name_that_is_not_on_the_list(self):
         self.assert_not_checked("foot isn't on the size list", "foot")
-
-    def test_a_mating_part_that_changed(self):
-        self.listing["parts"]["block"]["fits"]["sha256"] = "0" * 64
-        self.assert_not_checked("changed since its hash was written down", "block")
 
     def test_a_file_that_never_finishes_loading(self):
         endless = self.folder / "endless.json"
