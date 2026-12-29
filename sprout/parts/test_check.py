@@ -7,8 +7,8 @@ import contextlib
 import hashlib
 import io
 import json
+import os
 import tempfile
-import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -42,11 +42,6 @@ def block(gap=bar_and_block.GAP):
 
 def cube(side, x, y, z):
     return cq.Solid.makeBox(side, side, side, pnt=cq.Vector(x - side / 2, y - side / 2, z - side / 2))
-
-
-def never_returns(send, listing, names):
-    """Stands in for check.look when the CAD kernel loops on a file."""
-    time.sleep(60)
 
 
 def sha256(path):
@@ -269,8 +264,11 @@ class NotChecked(Parts):
         self.assert_not_checked("changed since its hash was written down", "block")
 
     def test_a_file_that_never_finishes_loading(self):
-        with mock.patch.object(check, "look", never_returns):
-            self.assert_not_checked("still running after 1 s", "bar", options=("--limit", "1"))
+        endless = self.folder / "endless.json"
+        os.mkfifo(endless)  # nothing writes to it, so reading it never ends
+        code, answer = self.run_on(endless, "bar", options=("--limit", "8"))  # far longer than a good run takes
+        self.assertEqual((code, answer.splitlines()[0]), (2, "not checked"), answer)
+        self.assertIn("still running after 8 s", answer)
 
     def test_a_crash_with_an_old_ready_answer_in_place(self):
         self.assertEqual(self.run_check("bar")[0], 0)
