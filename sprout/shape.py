@@ -1,7 +1,7 @@
 """A model's weight and balance, as a body folder for the kit, and its walking score.
 
   python -m sprout.shape build NUMBERS.json    body/NUMBERS/, only if the kit accepts it; never overwrites.
-                                               NUMBERS is a body name: lowercase letters, digits, dashes
+                                               NUMBERS is a body name: lowercase letters, digits, dashes, not stock
   python -m sprout.shape score NUMBERS.json    a modeled walking score; body/ is not touched
 
 The numbers file (sprout/numbers/kit-stock.json is stock's). Grams, millimetres, g*mm^2. Axes as in
@@ -117,9 +117,9 @@ def build(path, bodies=gb.BODY_DIR):
     """The numbers file's body as bodies/<file name>. Made aside, so a refused body leaves nothing there."""
     name = os.path.splitext(os.path.basename(path))[0]
     dest = os.path.join(bodies, name)
-    if not gb.NAME_RE.match(name):
+    if not gb.NAME_RE.match(name) or name == 'stock':
         raise ValueError('the file name must be 1 to 32 lowercase letters, digits or dashes, starting with a letter '
-                         'or digit: %s' % name)
+                         'or digit, not "stock": %s' % name)
     if os.path.exists(dest):
         raise ValueError('body/%s already exists; remove it or rename the numbers file' % name)
     # Beside body/, on its filesystem, so one rename publishes the whole folder or none of it.

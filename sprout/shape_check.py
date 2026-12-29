@@ -175,6 +175,7 @@ def c5(tmp):
     refused_build(lambda n: n['parts'][1].update(inertia_gmm2=[1, 1, 10**9, 0, 0, 0]), 'no real box')
     refused_build(lambda n: n['parts'][1].update(weight_g=-5), 'weight_g')
     refused_build(lambda n: None, 'lowercase', 'My_Case')
+    refused_build(lambda n: None, 'lowercase', 'stock')     # not "body/stock exists; remove it"
     got = reason(lambda: build_command(os.path.join(tmp, 'absent.json')))
     print('  %s' % got)
     assert got.startswith('refused: ') and 'absent.json' in got
@@ -203,6 +204,7 @@ def c6(tmp):
     (aside, during), = seen
     print('  checked in %s while body/ held %s; then moved to %s' % (aside, during, folder))
     assert not aside.startswith(bodies) and during == [] and os.listdir(bodies) == ['made-up']
+    assert os.path.dirname(os.path.dirname(aside)) == os.path.dirname(bodies)    # beside it: one filesystem
     assert moves == [(['body.json', 'body.xml', 'seeds.json'], folder)]   # one rename: never a part of a folder
 
     first = attributes(folder)
