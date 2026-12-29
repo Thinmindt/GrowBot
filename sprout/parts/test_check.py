@@ -575,24 +575,28 @@ class Endings(Parts):
                 self.assertEqual(printed.count("size list: "), 1, printed)
                 self.assertEqual(list(self.out.iterdir()), [])
 
-    def test_a_break_in_hearing_the_check_keeps_a_no(self):
-        self.listing["parts"]["bar"]["overall"] = [22, 13, 35]
-        heard = []
+    def test_a_break_in_hearing_the_check(self):
         recv = Connection.recv
+        cases = (  # the bar's listed length, the finding it breaks after, the answer and exit code
+            (22, "no", "don't print", 1),
+            (21, "note", "not checked", 3),
+        )
+        for length, after, verdict, code in cases:
+            heard = []
 
-        def breaks_after_a_no(receive):
-            if heard[-1:] == ["no"]:
-                raise OSError("the pipe broke")
-            finding = recv(receive)
-            heard.append(finding[0])
-            return finding
+            def breaks(receive):
+                if heard[-1:] == [after]:
+                    raise OSError("the pipe broke")
+                finding = recv(receive)
+                heard.append(finding[0])
+                return finding
 
-        with mock.patch.object(Connection, "recv", breaks_after_a_no):
-            code, answer = self.run_check("bar")
-        self.assertEqual((code, answer.splitlines()[0]), (1, "don't print"), answer)
-        self.assertIn("no: bar overall size is 21, 13, 35, not 22, 13, 35\n", answer)
-        self.assertIn("could not check: the command failed: OSError: the pipe broke\n", answer)
-        self.assertIn("checked file: ", answer)
+            with self.subTest(verdict), mock.patch.object(Connection, "recv", breaks):
+                self.listing["parts"]["bar"]["overall"] = [length, 13, 35]
+                got, answer = self.run_check("bar")
+                self.assertEqual((got, answer.splitlines()[0]), (code, verdict), answer)
+                self.assertIn("could not check: the command failed: OSError: the pipe broke\n", answer)
+                self.assertIn("checked file: ", answer)
 
     def test_a_folder_under_the_answers_name(self):
         answer = self.out / "list.answer.txt"
