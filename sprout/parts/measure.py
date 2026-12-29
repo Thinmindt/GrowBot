@@ -83,7 +83,8 @@ class Findings:
         shown = ", ".join(f"{value:.6g}" for value in measured)
         wanted = ", ".join(f"{value:.6g}" for value in listed)
         self.note(f"measured {name}: {shown} (wanted {wanted})")
-        if not all(abs(a - b) <= within for a, b in zip(measured, listed, strict=True)):
+        # The 1e-9 keeps a value exactly at its limit inside it: 3.1 - 3.0 is a hair over 0.1.
+        if not all(abs(a - b) <= within + 1e-9 for a, b in zip(measured, listed, strict=True)):
             self.no(f"{name} is {shown}, not {wanted}")
 
 

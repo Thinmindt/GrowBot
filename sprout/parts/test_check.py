@@ -141,6 +141,11 @@ class Ready(Parts):
         code, answer = self.run_check("bar", "block")
         self.assertEqual(code, 0, answer)
 
+    def test_a_value_exactly_at_its_limit(self):
+        said = []
+        measure.Findings(lambda kind, _: said.append(kind)).expect("hole", [3.0], [3.1], measure.SIZE_WITHIN)
+        self.assertEqual(said, ["note"])
+
     def test_a_volume_just_inside_its_limit(self):
         self.hollow_block_stl(1.36)  # 5.0 mm3 less than 5172.8, under 0.1%
         code, answer = self.run_check("block")
@@ -504,6 +509,14 @@ class NotChecked(Parts):
             except OSError:  # nothing has it open to read yet
                 self.assertLess(time.monotonic(), end, "the check never opened its list")
                 time.sleep(0.05)
+
+    def test_a_crash_says_where_it_was(self):
+        del self.listing["parts"]["bar"]["holds"]
+        (self.folder / "list.json").write_text(json.dumps(self.listing))
+        run = self.start(self.folder / "list.json", stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        _, error = run.communicate(timeout=60)
+        self.assertEqual(run.returncode, 3, error)
+        self.assertIn("measure.py", error)
 
     def test_an_old_answer_is_gone_even_when_no_new_one_is_written(self):
         self.assertEqual(self.run_check("bar")[0], 0)

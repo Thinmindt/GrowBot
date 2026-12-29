@@ -27,6 +27,7 @@ def look(send, listing, names, limit):
         measure.check(listing, names, lambda kind, text: send.send((kind, text)))
         send.send(("done", None))
     except Exception as error:
+        traceback.print_exc()
         send.send(("crash", f"{type(error).__name__}: {error}"))
 
 
