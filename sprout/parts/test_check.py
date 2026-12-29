@@ -4,6 +4,7 @@ The good pair is modeling/check.py's bar and block, written here as an export wo
 laid socket up, and an STL of each, one text and one binary. Every broken copy is made from it.
 """
 import contextlib
+import errno
 import hashlib
 import io
 import json
@@ -14,6 +15,7 @@ import sys
 import tempfile
 import time
 import unittest
+from multiprocessing.connection import Connection
 from pathlib import Path
 from unittest import mock
 
@@ -55,6 +57,16 @@ def sha256(path):
 def dies_without_a_word(*args):
     """Stands in for check.look when the process is taken down under Python."""
     os._exit(7)
+
+
+LAST_LINE = "not looked at: wall thickness, overhangs, strength"
+
+
+def stops_halfway(path, text):
+    """Path.write_text on a disk that fills while it writes."""
+    with open(path, "w") as file:
+        file.write(text[:len(text) // 2])
+    raise OSError(errno.ENOSPC, "No space left on device")
 
 
 class Parts(unittest.TestCase):
@@ -101,8 +113,34 @@ class Parts(unittest.TestCase):
 
     def run_check(self, *names, options=()):
         """The exit code and the answer."""
-        (self.folder / "list.json").write_text(json.dumps(self.listing))
-        return self.run_on(self.folder / "list.json", *names, options=options)
+        return self.run_on(self.write_list(), *names, options=options)
+
+    def write_list(self):
+        path = self.folder / "list.json"
+        path.write_text(json.dumps(self.listing))
+        return path
+
+    def start(self, listing, *options, **streams):
+        """The command as it is typed, in a process group of its own."""
+        run = subprocess.Popen(
+            [sys.executable, "-B", "-m", "sprout.parts.check", str(listing), "bar", "--out", str(self.out), *options],
+            cwd=Path(__file__).parents[2], text=True, start_new_session=True, **streams)
+
+        def stop():
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(run.pid, signal.SIGKILL)
+            run.wait()
+
+        self.addCleanup(stop)
+        return run
+
+    def printed_by(self, *names, run=check.main):
+        """The exit code and the printed answer, for a run that may save none. The list is already written."""
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            code = run([str(self.folder / "list.json"), *names, "--out", str(self.out)])
+        self.assertEqual(printed.getvalue().splitlines()[-1], LAST_LINE)
+        return code, printed.getvalue()
 
     def run_on(self, listing, *names, options=()):
         printed = io.StringIO()
@@ -110,7 +148,7 @@ class Parts(unittest.TestCase):
             code = check.main([str(listing), *names, "--out", str(self.out), *options])
         answer = (self.out / f"{listing.stem}.answer.txt").read_text()
         self.assertEqual(answer, printed.getvalue())
-        self.assertEqual(answer.splitlines()[-1], "not looked at: wall thickness, overhangs, strength")
+        self.assertEqual(answer.splitlines()[-1], LAST_LINE)
         return code, answer
 
 
@@ -338,6 +376,15 @@ class NotChecked(Parts):
         self.assertEqual((got, answer.splitlines()[0]), (code, "not checked"), answer)
         self.assertIn(reason, answer)
 
+    def test_a_list_with_the_same_entry_twice(self):
+        once = json.dumps(self.listing)
+        twice = once.replace('"fits": "none"', '"holes": [], "fits": "none"')  # json alone would keep this empty one
+        for text, code, verdict in ((once, 0, "ready to print"), (twice, 2, "not checked")):
+            (self.folder / "list.json").write_text(text)
+            got, answer = self.run_on(self.folder / "list.json", "bar")
+            self.assertEqual((got, answer.splitlines()[0]), (code, verdict), answer)
+        self.assertIn("the size list can't be read: 'holes' is there twice\n", answer)
+
     def test_no_size_list(self):
         code, answer = self.run_on(self.folder / "absent.json", "bar")
         self.assertEqual((code, answer.splitlines()[0]), (2, "not checked"), answer)
@@ -463,13 +510,6 @@ class NotChecked(Parts):
         answer = (self.out / "list.answer.txt").read_text()
         self.assertIn(f"checked file: {(self.folder / 'parts.step').resolve()} sha256 ", answer)
 
-    def test_a_failure_of_the_command_itself(self):
-        self.out.write_text("a file where the folder should be")
-        run = self.start(self.folder / "list.json", stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        printed, error = run.communicate(timeout=60)
-        self.assertEqual((run.returncode, printed), (3, "not checked: the check crashed\n"))
-        self.assertIn("FileExistsError", error)
-
     def test_an_interrupted_or_killed_run_leaves_no_process_behind(self):
         for how in (signal.SIGINT, signal.SIGKILL):
             with self.subTest(how.name):
@@ -485,20 +525,6 @@ class NotChecked(Parts):
                     while time.monotonic() < end:
                         os.killpg(run.pid, 0)
                         time.sleep(0.1)
-
-    def start(self, listing, *options, **streams):
-        """The command as it is typed, in a process group of its own."""
-        run = subprocess.Popen(
-            [sys.executable, "-B", "-m", "sprout.parts.check", str(listing), "bar", "--out", str(self.out), *options],
-            cwd=Path(__file__).parents[2], text=True, start_new_session=True, **streams)
-
-        def stop():
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(run.pid, signal.SIGKILL)
-            run.wait()
-
-        self.addCleanup(stop)
-        return run
 
     def wait_for_a_reader(self, pipe):
         end = time.monotonic() + 60
@@ -519,9 +545,100 @@ class NotChecked(Parts):
 
     def test_an_old_answer_is_gone_even_when_no_new_one_is_written(self):
         self.assertEqual(self.run_check("bar")[0], 0)
+        (self.out / "list.answer.txt.part").write_text("ready to")
         with mock.patch.object(check, "write_up", side_effect=RuntimeError), self.assertRaises(RuntimeError):
             self.run_check("bar")
-        self.assertFalse((self.out / "list.answer.txt").exists())
+        self.assertEqual(list(self.out.iterdir()), [])
+
+
+class Endings(Parts):
+    """Runs in which the command fails or can't save."""
+
+    def test_a_save_that_stops_halfway(self):
+        answer_path = self.out / "list.answer.txt"
+        cases = (  # names, the bar's listed length; the answer and exit code with a working save, then without
+            (("bar",), 22, ("don't print", 1), ("don't print", 1)),
+            (("bar",), 21, ("ready to print", 0), ("not checked", 3)),
+            (("bar", "foot"), 21, ("not checked", 2), ("not checked", 3)),
+        )
+        for names, length, saved, unsaved in cases:
+            with self.subTest(saved[0]):
+                self.listing["parts"]["bar"]["overall"] = [length, 13, 35]
+                code, answer = self.run_check(*names)
+                self.assertEqual((answer.splitlines()[0], code), saved, answer)
+                with mock.patch.object(Path, "write_text", stops_halfway):
+                    code, printed = self.printed_by(*names)
+                self.assertEqual((printed.splitlines()[0], code), unsaved, printed)
+                self.assertIn("could not check: this answer couldn't be saved: [Errno 28] No space left on device; "
+                              f"any file at {answer_path} is from an older run\n", printed)
+                self.assertIn(f"checked file: {(self.folder / 'parts.step').resolve()} sha256 ", printed)
+                self.assertEqual(printed.count("size list: "), 1, printed)
+                self.assertEqual(list(self.out.iterdir()), [])
+
+    def test_a_break_in_hearing_the_check_keeps_a_no(self):
+        self.listing["parts"]["bar"]["overall"] = [22, 13, 35]
+        heard = []
+        recv = Connection.recv
+
+        def breaks_after_a_no(receive):
+            if heard[-1:] == ["no"]:
+                raise OSError("the pipe broke")
+            finding = recv(receive)
+            heard.append(finding[0])
+            return finding
+
+        with mock.patch.object(Connection, "recv", breaks_after_a_no):
+            code, answer = self.run_check("bar")
+        self.assertEqual((code, answer.splitlines()[0]), (1, "don't print"), answer)
+        self.assertIn("no: bar overall size is 21, 13, 35, not 22, 13, 35\n", answer)
+        self.assertIn("could not check: the command failed: OSError: the pipe broke\n", answer)
+        self.assertIn("checked file: ", answer)
+
+    def test_a_folder_under_the_answers_name(self):
+        answer = self.out / "list.answer.txt"
+        answer.mkdir(parents=True)
+        self.write_list()
+        code, printed = self.printed_by("bar")
+        self.assertEqual((code, printed.splitlines()[0]), (3, "not checked"), printed)
+        self.assertIn(f"any file at {answer} is from an older run\n", printed)
+        self.assertEqual(list(self.out.iterdir()), [answer])
+
+    def test_an_output_folder_that_is_a_file(self):
+        self.out.write_text("a file where the folder should be")
+        listing, answer = self.write_list(), self.out / "list.answer.txt"
+        run = self.start(listing, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        printed, error = run.communicate(timeout=60)
+        self.assertEqual((run.returncode, printed.splitlines()), (3, [
+            "not checked",
+            f"size list: {listing.resolve()}",
+            "parts named: bar",
+            f"could not check: the command failed: FileExistsError: [Errno 17] File exists: '{self.out}'",
+            f"could not check: this answer couldn't be saved: [Errno 20] Not a directory: '{answer}.part'; "
+            f"any file at {answer} is from an older run",
+            LAST_LINE,
+        ]), error)
+        self.assertIn("Traceback", error)
+
+    def test_what_a_killed_save_left_is_gone_after_the_next_run(self):
+        self.out.mkdir()
+        (self.out / "list.answer.txt.part").write_text("ready to")
+        self.assertEqual(self.run_check("bar")[0], 0)
+        self.assertEqual([path.name for path in self.out.iterdir()], ["list.answer.txt"])
+
+    def test_a_fault_outside_all_that_gets_the_short_answer(self):
+        self.write_list()
+        broken = mock.patch.object(check, "write_up", side_effect=RuntimeError("broken"))
+        with broken, contextlib.redirect_stderr(io.StringIO()) as error:
+            code, printed = self.printed_by("bar", run=check.command)
+        self.assertEqual((code, printed), (3, f"not checked: the check crashed\n{LAST_LINE}\n"))
+        self.assertIn("RuntimeError: broken", error.getvalue())
+
+    def test_the_command_as_typed_gives_the_short_answer_too(self):
+        listing = self.folder / "list.json"
+        listing.symlink_to("list.json")  # a list that links to itself: resolving it raises
+        run = self.start(listing, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        printed, error = run.communicate(timeout=60)
+        self.assertEqual((run.returncode, printed), (3, f"not checked: the check crashed\n{LAST_LINE}\n"), error)
 
 
 class Calls(Parts):

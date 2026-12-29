@@ -4,9 +4,10 @@
 
 LIST.json says what the files should hold, and each NAME is a part to be printed. The answer is printed and written
 to DIR/LIST.answer.txt. Exit code: 0 ready to print, 1 don't print, 2 not checked, 3 not checked because the check
-crashed.
+crashed or failed, or its answer couldn't be saved.
 """
 import argparse
+import contextlib
 import multiprocessing
 import signal
 import sys
@@ -31,9 +32,8 @@ def look(send, listing, names, limit):
         send.send(("crash", f"{type(error).__name__}: {error}"))
 
 
-def hear(receive, child, limit):
-    """What the child found, and whether it crashed. What it found before it stopped is kept."""
-    found = {"no": [], "unknown": [], "note": []}
+def hear(receive, child, limit, found):
+    """Add what the child finds to `found`, and say whether it crashed."""
     end = time.monotonic() + limit
     while receive.poll(end - time.monotonic()):
         try:
@@ -42,19 +42,24 @@ def hear(receive, child, limit):
             child.join()
             kind, text = "crash", f"its process ended with code {child.exitcode}"
         if kind == "done":
-            return found, False
+            return False
         if kind == "crash":
             found["unknown"].append(f"the check crashed: {text}")
-            return found, True
+            return True
         found[kind].append(text)
     found["unknown"].append(f"still running after {limit:g} s, so it was stopped")
-    return found, False
+    return False
 
 
-def write_up(listing, names, found):
-    """The exit code and the answer."""
+def write_up(listing, names, found, failed):
+    """The exit code and the answer. `failed`: the check crashed, or the command failed or couldn't save."""
     noes, unknowns, notes = found["no"], found["unknown"], found["note"]
-    verdict, code = ("don't print", 1) if noes else ("not checked", 2) if unknowns else ("ready to print", 0)
+    if noes:
+        verdict, code = "don't print", 1
+    elif unknowns:
+        verdict, code = "not checked", 3 if failed else 2
+    else:
+        verdict, code = "ready to print", 0
     lines = [verdict, f"size list: {listing}", f"parts named: {', '.join(names)}",
              *(f"no: {no}" for no in noes), *(f"could not check: {unknown}" for unknown in unknowns),
              *notes, NOT_LOOKED_AT]
@@ -69,33 +74,53 @@ def main(argv=None):
     parser.add_argument("--limit", type=float, default=LIMIT, help=f"seconds before it gives up (default {LIMIT})")
     args = parser.parse_args(argv)
     listing = args.list.resolve()
-    args.out.mkdir(parents=True, exist_ok=True)
     answer = args.out / f"{listing.stem}.answer.txt"
-    answer.unlink(missing_ok=True)
-
-    # The files are read in a process of their own: a reader that loops or takes Python down must still be answered.
-    # It is spawned, not forked: a fork of a process that has used CadQuery waits forever on OpenCASCADE's threads.
-    spawn = multiprocessing.get_context("spawn")
-    receive, send = spawn.Pipe(duplex=False)
-    child = spawn.Process(target=look, args=(send, listing, args.names, args.limit))
-    child.start()
-    send.close()
+    unfinished = answer.with_name(f"{answer.name}.part")  # saved under this name, then renamed
+    found = {"no": [], "unknown": [], "note": []}
     try:
-        found, crashed = hear(receive, child, args.limit)
-    finally:
-        child.kill()
-        child.join()
+        args.out.mkdir(parents=True, exist_ok=True)
+        answer.unlink(missing_ok=True)
+        unfinished.unlink(missing_ok=True)
 
-    code, text = write_up(listing, args.names, found)
-    answer.write_text(text)
+        # The files are read in a process of their own: a reader that loops or takes Python down must still be answered.
+        # It is spawned, not forked: a fork of a process that has used CadQuery waits forever on OpenCASCADE's threads.
+        spawn = multiprocessing.get_context("spawn")
+        receive, send = spawn.Pipe(duplex=False)
+        child = spawn.Process(target=look, args=(send, listing, args.names, args.limit))
+        child.start()
+        try:
+            send.close()
+            failed = hear(receive, child, args.limit, found)
+        finally:
+            child.kill()
+            child.join()
+    except Exception as error:
+        traceback.print_exc()
+        found["unknown"].append(f"the command failed: {type(error).__name__}: {error}")
+        failed = True
+
+    code, text = write_up(listing, args.names, found, failed)
+    try:
+        unfinished.write_text(text)
+        unfinished.replace(answer)
+    except Exception as error:
+        found["unknown"].append(f"this answer couldn't be saved: {error}; any file at {answer} is from an older run")
+        code, text = write_up(listing, args.names, found, True)
+        with contextlib.suppress(OSError):
+            unfinished.unlink()
     print(text, end="")
-    return 3 if crashed and not found["no"] else code
+    return code
+
+
+def command(argv=None):
+    """main, with a short answer for a fault outside all that it handles."""
+    try:
+        return main(argv)
+    except Exception:  # left to Python it would exit 1, which means "don't print"
+        traceback.print_exc()
+        print(f"not checked: the check crashed\n{NOT_LOOKED_AT}")
+        return 3
 
 
 if __name__ == "__main__":
-    try:
-        sys.exit(main())
-    except Exception:  # left to Python it would exit 1, which means "don't print"
-        traceback.print_exc()
-        print("not checked: the check crashed")
-        sys.exit(3)
+    sys.exit(command())

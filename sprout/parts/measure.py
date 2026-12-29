@@ -6,7 +6,7 @@ from collections import Counter
 import cadquery as cq
 import numpy as np
 
-PRINTER = (256, 256, 256)  # Greg's Bambu P1S
+PRINTER = (256, 256, 256)  # Bambu P1S
 SIZE_WITHIN = 0.1
 GAP_WITHIN = 0.01
 VOLUME_WITHIN = 0.001  # of the solid's volume
@@ -267,9 +267,17 @@ def check_printed(name, part, solid, folder, found):
                  f"{' x '.join(map(str, PRINTER))}")
 
 
+def once_each(pairs):
+    """A JSON object's entries. Left to itself, json keeps the last of a repeated one and the first is never measured."""
+    entries = dict(pairs)
+    if len(entries) < len(pairs):
+        raise ValueError(f"{Counter(key for key, _ in pairs).most_common(1)[0][0]!r} is there twice")
+    return entries
+
+
 def check_list(path, names, found):
     try:
-        listing = json.loads(found.read(path)[0])
+        listing = json.loads(found.read(path)[0], object_pairs_hook=once_each)
     except (OSError, ValueError) as error:
         found.unknown(f"the size list can't be read: {error}")
         return

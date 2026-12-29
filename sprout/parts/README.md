@@ -4,18 +4,22 @@
 
 Run from the repository's root on Linux (it uses a timer that native Windows lacks), in a Python with CadQuery and
 NumPy. Each `NAME` is a part to be printed. The answer is printed and written to `DIR/LIST.answer.txt`; any answer
-already there is removed when the run starts. The check reads the files and writes nothing else. It never runs a model.
-Open only STEP and STL files you or someone you trust made.
+already there is removed when the run starts. It is saved as `LIST.answer.txt.part` and then renamed, so a save that
+fails leaves no new or half-written answer. The check reads the files and writes nothing else. It never runs a model. Open only STEP and
+STL files you or someone you trust made.
 
 | Answer | Exit |
 |---|---|
 | `ready to print` | 0 |
 | `don't print`, with each `no:` | 1 |
 | `not checked`, with each `could not check:` | 2 |
-| `not checked`, because the check crashed | 3 |
+| `not checked`, because the check crashed or failed, or the answer couldn't be saved | 3 |
 
-A `no:` wins over anything that could not be checked, a timeout or a crash included: what was found before the check
-stopped stays in the answer. It gives up after 300 seconds (`--limit`).
+A `no:` wins over anything that could not be checked, a timeout, a crash or a failed save included: what was found
+before then stays in the answer. It gives up after 300 seconds (`--limit`).
+
+One exception: a fault outside all of the above prints only `not checked: the check crashed` and what was not looked at,
+exit 3, with no reason and no files.
 
 ## What it asks
 
@@ -30,7 +34,8 @@ It does not look at wall thickness, overhangs or strength.
 
 ## The list
 
-A JSON file, beside the files it names. Sizes are in mm, points in the file's own coordinates.
+A JSON file, beside the files it names. Sizes are in mm, points in the file's own coordinates. A list with the same
+entry twice is not checked.
 
 ```json
 {
