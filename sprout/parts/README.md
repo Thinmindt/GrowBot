@@ -2,9 +2,10 @@
 
     python -B -m sprout.parts.check LIST.json NAME... --out DIR
 
-Run from the repository's root, in a Python with CadQuery and NumPy. Each `NAME` is a part to be printed. The answer is
-printed and written to `DIR/LIST.answer.txt`; any answer already there is removed when the run starts. The check reads
-the files and writes nothing else. It never runs a model. Open only STEP and STL files you or someone you trust made.
+Run from the repository's root on Linux (it uses a timer that native Windows lacks), in a Python with CadQuery and
+NumPy. Each `NAME` is a part to be printed. The answer is printed and written to `DIR/LIST.answer.txt`; any answer
+already there is removed when the run starts. The check reads the files and writes nothing else. It never runs a model.
+Open only STEP and STL files you or someone you trust made.
 
 | Answer | Exit |
 |---|---|
