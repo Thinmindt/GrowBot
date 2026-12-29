@@ -3,11 +3,12 @@
   python -m sprout.shape build NUMBERS.json    body/NUMBERS/, only if the kit accepts it; never overwrites.
                                                NUMBERS is a body name: lowercase letters, digits, dashes, not stock
   python -m sprout.shape score NUMBERS.json    a modeled walking score; body/ is not touched
+Both print the new body's total weight and balance point, to compare with a scale.
 
 The numbers file (sprout/numbers/kit-stock.json is stock's). Grams, millimetres, g*mm^2. Axes as in
 body/stock/body.xml: +x camera end, +y the robot's right, +z out of the screen.
 
-  phone_g        the phone's weight
+  phone_g        the phone's weight, 50 to 600 (the kit's range)
   battery_mm     centre of the battery pack
   backplate_mm   centre of the backplate's collision box; the kit can't remove it
   parts          what the case and electronics weigh; [] keeps stock's tray, backplate and electronics.
@@ -23,10 +24,14 @@ body/stock/body.xml: +x camera end, +y the robot's right, +z out of the screen.
 The kit can't add a part, so the electronics box, which doesn't collide and training never varies, carries all
 of them: it is sized, placed and turned to have their weight, balance point and turning resistance, and the
 tray and backplate weigh nothing.
+
+Any other name, at the top or in a part, is refused. units and axes are notes and are not read.
 """
 import argparse
 import contextlib
 import io
+import json
+import math
 import os
 import sys
 import tempfile
@@ -43,9 +48,52 @@ GRID = ((0.8, 1.0, 1.2), (0.8, 1.0, 1.2), (0.8, 1.0, 1.1))
 PICK = range(9700000, 9700016)      # seeds the rhythm is picked on
 REPORT = range(9800000, 9800050)    # fresh seeds it is reported on
 
+NAMES = ('units', 'axes', 'phone_g', 'battery_mm', 'backplate_mm', 'parts')
+PART_NAMES = ('name', 'weight_g', 'balance_mm', 'inertia_gmm2', 'hull_mm')
+
 
 def _text(values, unit=1.0):
     return ' '.join('%.12g' % (v / unit) for v in values)
+
+
+def _number(v):
+    return type(v) in (int, float) and math.isfinite(v)
+
+
+def _numbers(v, n, what):
+    if not (isinstance(v, list) and len(v) == n and all(map(_number, v))):
+        raise ValueError('%s must be %d numbers, not %s' % (what, n, json.dumps(v)))
+
+
+def _names(d, known, what):
+    if not isinstance(d, dict):
+        raise ValueError('%s must be {...}, not %s' % (what, json.dumps(d)))
+    unknown = sorted(set(d) - set(known))
+    if unknown:
+        raise ValueError('%s has a name the script doesn\'t know: %s' % (what, ', '.join(unknown)))
+
+
+def check(numbers):
+    """Raise unless every name is one the script knows and every value is of the kind it takes."""
+    _names(numbers, NAMES, 'the numbers file')
+    lo, hi = gb.BODY_FLAGS['phone_g'][3]
+    phone = numbers['phone_g']
+    if not (_number(phone) and lo <= phone <= hi):
+        raise ValueError('phone_g must be %g to %g (grams), not %s' % (lo, hi, json.dumps(phone)))
+    _numbers(numbers['battery_mm'], 3, 'battery_mm')
+    _numbers(numbers['backplate_mm'], 3, 'backplate_mm')
+    if not isinstance(numbers['parts'], list):
+        raise ValueError('parts must be a list, not %s' % json.dumps(numbers['parts']))
+    for part in numbers['parts']:
+        _names(part, PART_NAMES, 'a part')
+        if not _number(part['weight_g']):
+            raise ValueError('weight_g must be a number, not %s' % json.dumps(part['weight_g']))
+        _numbers(part['balance_mm'], 3, 'balance_mm')
+        _numbers(part['inertia_gmm2'], 6, 'inertia_gmm2')
+        if not isinstance(part['hull_mm'], list):
+            raise ValueError('hull_mm must be a list of points, not %s' % json.dumps(part['hull_mm']))
+        for point in part['hull_mm']:
+            _numbers(point, 3, 'each point of hull_mm')
 
 
 def fit_box(parts):
@@ -123,12 +171,25 @@ def build(path, bodies=gb.BODY_DIR):
     if os.path.exists(dest):
         raise ValueError('body/%s already exists; remove it or rename the numbers file' % name)
     # Beside body/, on its filesystem, so one rename publishes the whole folder or none of it.
+    numbers = canon.load(path)
+    check(numbers)
     with tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.abspath(bodies))) as tmp:
         folder = os.path.join(tmp, name)
-        make(canon.load(path), folder)
+        make(numbers, folder)
         gate(folder)
         os.rename(folder, dest)
     return dest
+
+
+def weigh(folder):
+    """A line with the whole robot's weight and balance point."""
+    m = mujoco.MjModel.from_xml_string(env.load_body(folder)['xml'])
+    d = mujoco.MjData(m)
+    mujoco.mj_forward(m, d)
+    base = m.body('base_body').id
+    point = d.xmat[base].reshape(3, 3).T @ (d.subtree_com[base] - d.xpos[base])
+    return ('modeled  whole robot: %.1f g, balance point x %+.1f, y %+.1f, z %+.1f mm (legs square to the body)'
+            % ((1000 * m.body_subtreemass[base],) + tuple(1000 * point)))
 
 
 def rows(body, rhythm, seeds):
@@ -154,7 +215,9 @@ def score(path, pick=PICK, report=REPORT, grid=GRID):
         return max(tried, key=rank)
 
     with tempfile.TemporaryDirectory() as tmp:
-        new = env.load_body(build(path, tmp))
+        folder = build(path, tmp)
+        new = env.load_body(folder)
+        print(weigh(folder))
         # Both bodies get the same search, so a picked score doesn't credit the shape with what tuning gives.
         picks = {'stock_picked': best(stock), 'picked': best(new)}
         result = {'stock': rows(stock, stock_rhythm, report),
@@ -191,7 +254,9 @@ def main():
     a = p.parse_args()
     try:
         if a.action == 'build':
-            print('made %s' % os.path.relpath(build(a.numbers), ROOT))
+            folder = build(a.numbers)
+            print('made %s' % os.path.relpath(folder, ROOT))
+            print(weigh(folder))
         else:
             score(a.numbers)
     except KeyError as e:

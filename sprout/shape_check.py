@@ -7,6 +7,7 @@ import copy
 import io
 import json
 import os
+import shutil
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
@@ -69,6 +70,15 @@ def attributes(folder):
     return {(e.tag, e.get('name'), k): v for e in root.iter() for k, v in e.attrib.items()}
 
 
+def differing(a, b):
+    return {k for k in set(a) | set(b) if a.get(k) != b.get(k)}
+
+
+def stock_numbers():
+    with open(STOCK_NUMBERS, encoding='utf-8') as f:
+        return json.load(f)
+
+
 def c2(tmp):
     box = {('geom', 'electronics', a) for a in ('mass', 'pos', 'size', 'quat')}
     changes = (
@@ -82,9 +92,14 @@ def c2(tmp):
         numbers = copy.deepcopy(CASE)
         change(numbers)
         other = attributes(built(tmp, numbers))
-        got = {k for k in set(base) | set(other) if base.get(k) != other.get(k)}
+        got = differing(base, other)
         print('  %s changed: %s' % (label, ', '.join(sorted('%s %s' % k[1:] for k in got))))
         assert got == want, label
+
+    stock = stock_numbers()
+    got = differing(attributes(built(tmp, stock)), attributes(built(tmp, dict(stock, phone_g=230))))
+    print('  stock parts, phone weight changed: %s' % ', '.join(sorted('%s %s' % k[1:] for k in got)))
+    assert got == {('geom', 'phone', 'mass')}
 
 
 def hand_sum():
@@ -105,6 +120,14 @@ def hand_sum():
     return mass, np.array([X, Y, Z]), np.array([[xx, xy, xz], [xy, yy, yz], [xz, yz, zz]])
 
 
+def weight_line():
+    """The made-up case's whole robot by hand: the base body and two 4 g legs centred 38.4 mm below zero."""
+    mass, com, _ = hand_sum()
+    point = (mass * com + 8 * np.array([0, 0, -38.4])) / (mass + 8)
+    return ('modeled  whole robot: %.1f g, balance point x %+.1f, y %+.1f, z %+.1f mm (legs square to the body)'
+            % ((mass + 8,) + tuple(point)))
+
+
 def c3(tmp):
     m = model(built(tmp, CASE))
     i = m.body('base_body').id
@@ -118,6 +141,16 @@ def c3(tmp):
     print('  base body %.2f g at %s mm; off by %.2g g, %.2g mm, %.2g%% of the smallest turning resistance'
           % (mass, np.round(com, 2), off[0], off[1], 100 * off[2]))
     assert off[0] <= 0.01 and off[1] <= 0.01 and off[2] <= 0.001
+
+    out, build = io.StringIO(), shape.build
+    shape.build = lambda path: build(path, tempfile.mkdtemp(dir=tmp))     # the command, but not into body/
+    try:
+        with contextlib.redirect_stdout(out):
+            build_command(write(tmp, CASE))
+    finally:
+        shape.build = build
+    print('  build prints: %s' % out.getvalue().splitlines()[-1])
+    assert out.getvalue().splitlines()[-1] == weight_line()
 
 
 def c4(tmp):
@@ -148,10 +181,14 @@ def c5(tmp):
     def refused_build(change, word, name='refused'):
         numbers = copy.deepcopy(CASE)
         change(numbers)
-        before = os.listdir(gb.BODY_DIR)
-        got = reason(lambda: build_command(write(tmp, numbers, name)))
-        print('  %s' % got)
-        assert got.startswith('refused: ') and word in got and os.listdir(gb.BODY_DIR) == before, word
+        before = set(os.listdir(gb.BODY_DIR))
+        try:
+            got = reason(lambda: build_command(write(tmp, numbers, name)))
+            print('  %s' % got)
+            assert got.startswith('refused: ') and word in got and set(os.listdir(gb.BODY_DIR)) == before, word
+        finally:    # a refusal that stopped working would leave a body; only what this test added is removed
+            for added in set(os.listdir(gb.BODY_DIR)) - before:
+                shutil.rmtree(os.path.join(gb.BODY_DIR, added))
 
     def refused_folder(change, word):
         folder = built(tmp, CASE)
@@ -176,6 +213,16 @@ def c5(tmp):
     refused_build(lambda n: n['parts'][1].update(weight_g=-5), 'weight_g')
     refused_build(lambda n: None, 'lowercase', 'My_Case')
     refused_build(lambda n: None, 'lowercase', 'stock')     # not "body/stock exists; remove it"
+    for phone in (0, 49, 601, None):
+        refused_build(lambda n: n.update(phone_g=phone), 'phone_g')
+    for phone in (50, 600):
+        built(tmp, dict(stock_numbers(), phone_g=phone))
+    refused_build(lambda n: n['battery_mm'].__setitem__(0, None), 'battery_mm')
+    refused_build(lambda n: n.update(backplate_mm=None), 'backplate_mm')
+    refused_build(lambda n: n['parts'][1]['inertia_gmm2'].__setitem__(0, None), 'inertia_gmm2')
+    refused_build(lambda n: n['parts'][1]['hull_mm'][0].__setitem__(0, None), 'hull_mm')
+    refused_build(lambda n: n.update(battery_g=90), 'battery_g')
+    refused_build(lambda n: n['parts'][1].update(weigth_g=45), 'weigth_g')
     got = reason(lambda: build_command(os.path.join(tmp, 'absent.json')))
     print('  %s' % got)
     assert got.startswith('refused: ') and 'absent.json' in got
@@ -271,7 +318,7 @@ def c8(tmp):
     scores = [line for line in out.splitlines() if 'cm/10 s' in line]
     print('  ' + '\n  '.join(out.splitlines()))
     assert len(scores) == 4 and all('modeled' in s and 'made-up.json' in s for s in scores)
-    assert 'estimate' in out
+    assert 'estimate' in out and weight_line() in out.splitlines()
 
 
 def c9(tmp):
