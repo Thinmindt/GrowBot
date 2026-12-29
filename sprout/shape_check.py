@@ -42,8 +42,8 @@ CASE = {
 
 def write(folder, numbers, name='made-up'):
     path = os.path.join(folder, name + '.json')
-    with open(path, 'w', encoding='utf-8') as f:
-        json.dump(numbers, f)
+    with open(path, 'w', encoding='utf-8') as f:    # the kit refuses the word Infinity itself, not a number too big to hold
+        f.write(json.dumps(numbers).replace('Infinity', '1e999'))
     return path
 
 
@@ -221,6 +221,13 @@ def c5(tmp):
     refused_build(lambda n: n.update(backplate_mm=None), 'backplate_mm')
     refused_build(lambda n: n['parts'][1]['inertia_gmm2'].__setitem__(0, None), 'inertia_gmm2')
     refused_build(lambda n: n['parts'][1]['hull_mm'][0].__setitem__(0, None), 'hull_mm')
+    refused_build(lambda n: n['battery_mm'].pop(), 'battery_mm')
+    refused_build(lambda n: n['parts'].__setitem__(1, 7), 'a part must be')
+    refused_build(lambda n: n.update(parts=None), 'parts must be')
+    refused_build(lambda n: n['parts'][1].update(weight_g='45'), 'weight_g')
+    refused_build(lambda n: n['parts'][1]['balance_mm'].__setitem__(0, None), 'balance_mm')
+    refused_build(lambda n: n['parts'][1].update(hull_mm=None), 'hull_mm')
+    refused_build(lambda n: n['backplate_mm'].__setitem__(0, float('inf')), 'backplate_mm')
     refused_build(lambda n: n.update(battery_g=90), 'battery_g')
     refused_build(lambda n: n['parts'][1].update(weigth_g=45), 'weigth_g')
     got = reason(lambda: build_command(os.path.join(tmp, 'absent.json')))
