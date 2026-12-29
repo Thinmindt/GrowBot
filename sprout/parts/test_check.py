@@ -8,7 +8,11 @@ import hashlib
 import io
 import json
 import os
+import signal
+import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -48,6 +52,11 @@ def sha256(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def dies_without_a_word(*args):
+    """Stands in for check.look when the process is taken down under Python."""
+    os._exit(7)
+
+
 class Parts(unittest.TestCase):
     """A folder holding a made-up export and its size list."""
 
@@ -76,6 +85,19 @@ class Parts(unittest.TestCase):
             "block": {"holds": [40, 0, 3], "stl": "block.stl", "overall": [21.4, 13.4, 24],
                       "slices": [{"z": 15, "size": [21.4, 13.4]}], "fits": fits},
         }}
+
+    def rod(self, length):
+        rod = cq.Solid.makeBox(length, 10, 10, pnt=cq.Vector(-length / 2, -5, 0))
+        self.write_step(rod)
+        rod.exportStl(str(self.folder / "rod.stl"))
+        self.listing["parts"] = {"rod": {"holds": [0, 0, 5], "stl": "rod.stl", "overall": [length, 10, 10],
+                                         "fits": "none"}}
+
+    def hollow_block_stl(self, side):
+        """An STL with two hollows inside the walls, level with the balance point, so only the volume differs."""
+        height = block().Center().z
+        hollow = block().cut(cube(side, 30.8, 0, height), cube(side, 49.2, 0, height))
+        hollow.exportStl(str(self.folder / "block.stl"))
 
     def run_check(self, *names, options=()):
         """The exit code and the answer."""
@@ -111,6 +133,44 @@ class Ready(Parts):
         code, answer = self.run_check("block")
         self.assertEqual(code, 0, answer)
         self.assertIn("not checked for printing: bar\n", answer)
+        self.assertNotIn("not checked for printing: block", answer)
+
+    def test_a_size_or_gap_just_inside_its_limit(self):
+        self.listing["parts"]["bar"]["overall"] = [21.09, 13, 35]
+        self.listing["parts"]["block"]["fits"]["gaps"][0]["gap"] = 0.209
+        code, answer = self.run_check("bar", "block")
+        self.assertEqual(code, 0, answer)
+
+    def test_a_volume_just_inside_its_limit(self):
+        self.hollow_block_stl(1.36)  # 5.0 mm3 less than 5172.8, under 0.1%
+        code, answer = self.run_check("block")
+        self.assertEqual(code, 0, answer)
+
+    def test_a_part_just_inside_the_printer(self):
+        self.rod(255.9)
+        code, answer = self.run_check("rod")
+        self.assertEqual(code, 0, answer)
+
+    def test_holes_along_x_and_z(self):
+        holed = bar().cut(cq.Solid.makeCylinder(1, 21, cq.Vector(-10.5, 3, 15), cq.Vector(1, 0, 0)),
+                          cq.Solid.makeCylinder(1, 6, cq.Vector(6, 0, 0), cq.Vector(0, 0, 1)))
+        self.write_parts(bar_solid=holed)
+        self.listing["parts"]["bar"]["holes"] += [{"axis": "x", "center": [0, 3, 15], "diameter": 2},
+                                                  {"axis": "z", "center": [6, 0, 2], "diameter": 2}]
+        code, answer = self.run_check("bar")
+        self.assertEqual(code, 0, answer)
+
+    def test_a_mate_seated_with_two_turns(self):
+        # The block a quarter turn round: the bar is turned about x and then z, and the order shows in the gaps.
+        self.write_parts(block_solid=block().rotate(cq.Vector(40, 0, 0), cq.Vector(40, 0, 1), 90))
+        part = self.listing["parts"]["block"]
+        part["overall"], part["slices"] = [13.4, 21.4, 24], [{"z": 15, "size": [13.4, 21.4]}]
+        part["fits"]["turn"] = [180, 0, 90]
+        for gap in part["fits"]["gaps"]:
+            x, y, z = gap["faces"][0]
+            gap["faces"][0] = [40 - y, x - 40, z]
+        code, answer = self.run_check("block")
+        self.assertEqual(code, 0, answer)
 
     def test_there_is_no_default_folder_for_the_answer(self):
         with contextlib.redirect_stderr(io.StringIO()) as said, self.assertRaises(SystemExit):
@@ -125,6 +185,67 @@ class DontPrint(Parts):
         noes = [line for line in answer.splitlines() if line.startswith("no: ")]
         self.assertTrue(any(reason in line for line in noes), answer)
         return noes
+
+    def test_a_size_or_gap_just_outside_its_limit(self):
+        self.listing["parts"]["bar"]["overall"] = [21.11, 13, 35]
+        self.listing["parts"]["block"]["fits"]["gaps"][0]["gap"] = 0.211
+        noes = self.assert_no("bar overall size is 21, 13, 35, not 21.11, 13, 35")
+        self.assertEqual(len(noes), 2, noes)
+
+    def test_a_volume_just_outside_its_limit(self):
+        self.hollow_block_stl(1.39)  # 5.4 mm3 less than 5172.8, over 0.1%
+        self.assert_no("block STL volume", "block")
+
+    def test_a_part_just_outside_the_printer(self):
+        self.rod(256.1)
+        self.assert_no("doesn't fit the printer", "rod")
+
+    def test_a_list_with_no_parts(self):
+        del self.listing["parts"]
+        self.assert_no("a solid the list doesn't name", "bar")
+        self.assertIn("could not check: bar isn't on the size list", (self.out / "list.answer.txt").read_text())
+
+    def test_a_pin_left_in_a_hole(self):
+        # The bar's hole, closed at one end and with a 1 mm pin standing on that end.
+        plug = cq.Solid.makeCylinder(1.5, 1, cq.Vector(0, -6.5, 10), cq.Vector(0, 1, 0))
+        pin = cq.Solid.makeCylinder(0.5, 12, cq.Vector(0, -5.5, 10), cq.Vector(0, 1, 0))
+        self.write_parts(bar_solid=bar().fuse(plug, pin).clean())
+        self.assert_no("there is no hole there", "bar")
+
+    def test_one_triangle_facing_the_wrong_way(self):
+        stl = self.folder / "block.stl"
+        data = bytearray(stl.read_bytes())
+        data[108:120], data[120:132] = data[120:132], data[108:120]  # the first triangle's last two corners
+        stl.write_bytes(data)
+        self.assert_no("block: the STL isn't watertight", "block")
+
+    def test_an_stl_with_no_triangle(self):
+        whole = (self.folder / "block.stl").read_bytes()
+        for what, data in (("empty", b""), ("cut short", whole[:200])):
+            with self.subTest(what):
+                (self.folder / "block.stl").write_bytes(data)
+                self.assert_no("block: the STL holds no triangle", "block")
+
+    def test_a_no_wins_over_what_could_not_be_checked(self):
+        self.test_a_hole_in_the_mesh()
+        (self.folder / "bar.stl").unlink()
+        self.assert_no("block: the STL isn't watertight")
+        self.assertIn("could not check: bar: there is no STL", (self.out / "list.answer.txt").read_text())
+
+    def test_a_no_found_before_a_crash(self):
+        self.listing["parts"]["block"]["overall"] = [21.4, 13.4]
+        self.listing["parts"]["bar"]["overall"] = [22, 13, 35]
+        self.assert_no("bar overall size is 21, 13, 35, not 22, 13, 35", "bar", "block")
+        self.assertIn("could not check: the check crashed: ", (self.out / "list.answer.txt").read_text())
+
+    def test_a_no_found_before_the_time_limit(self):
+        self.test_a_hole_in_the_mesh()
+        os.mkfifo(self.folder / "endless.step")  # a mating file that never finishes loading
+        self.listing["parts"]["block"]["fits"]["file"] = "endless.step"
+        code, answer = self.run_check("block", options=("--limit", "8"))
+        self.assertEqual((code, answer.splitlines()[0]), (1, "don't print"), answer)
+        self.assertIn("no: block: the STL isn't watertight", answer)
+        self.assertIn("still running after 8 s", answer)
 
     def test_a_hole_in_the_mesh(self):
         stl = self.folder / "block.stl"
@@ -182,11 +303,7 @@ class DontPrint(Parts):
         self.assert_no("no face of the part or its mate is at")
 
     def test_a_part_300_long(self):
-        rod = cq.Solid.makeBox(300, 10, 10, pnt=cq.Vector(-150, -5, 0))
-        self.write_step(rod)
-        rod.exportStl(str(self.folder / "rod.stl"))
-        self.listing["parts"] = {"rod": {"holds": [0, 0, 5], "stl": "rod.stl", "overall": [300, 10, 10],
-                                         "fits": "none"}}
+        self.rod(300)
         noes = self.assert_no("rod is 300 x 10 x 10, which doesn't fit the printer's 256 x 256 x 256", "rod")
         self.assertEqual(len(noes), 1, noes)
 
@@ -196,10 +313,7 @@ class DontPrint(Parts):
         self.assertEqual(len(noes), 1, noes)
 
     def test_an_stl_with_another_volume(self):
-        # Two hollows inside the walls, level with the balance point, so only the volume differs.
-        height = block().Center().z
-        hollow = block().cut(cube(2, 30.8, 0, height), cube(2, 49.2, 0, height))
-        hollow.exportStl(str(self.folder / "block.stl"))
+        self.hollow_block_stl(2)
         noes = self.assert_no("block STL volume")
         self.assertEqual(len(noes), 1, noes)
 
@@ -229,9 +343,72 @@ class NotChecked(Parts):
         self.assertIn("the size list can't be read", answer)
 
     def test_a_misspelled_entry(self):
-        part = self.listing["parts"]["bar"]
-        part["holse"] = part.pop("holes")
-        self.assert_not_checked("an entry the check doesn't know: 'holse' in a part", "bar")
+        places = {
+            "list": lambda listing: listing,
+            "part": lambda listing: listing["parts"]["bar"],
+            "slice": lambda listing: listing["parts"]["bar"]["slices"][0],
+            "hole": lambda listing: listing["parts"]["bar"]["holes"][0],
+            "fits": lambda listing: listing["parts"]["block"]["fits"],
+            "gap": lambda listing: listing["parts"]["block"]["fits"]["gaps"][0],
+        }
+        for kind, place in places.items():
+            with self.subTest(kind):
+                self.write_parts()
+                place(self.listing)["holse"] = 1
+                self.assert_not_checked(f"an entry the check doesn't know: 'holse' in a {kind}\n", "bar")
+
+    def test_a_mating_part_in_its_own_file_already_where_it_sits(self):
+        mate = self.folder / "mate.step"
+        cq.exporters.export(bar().rotate(ORIGIN, cq.Vector(1, 0, 0), 180).translate(cq.Vector(*SEATED["move"])),
+                            str(mate))
+        fits = self.listing["parts"]["block"]["fits"]
+        del fits["turn"], fits["move"]
+        fits.update(file="mate.step", sha256=sha256(mate), holds=[40, -5, 41])
+        for gap in fits["gaps"]:
+            x, y, z = gap["faces"][1]
+            gap["faces"][1] = [x + 40, -y, 44 - z]
+        code, answer = self.run_check("block")
+        self.assertEqual(code, 0, answer)
+        cq.exporters.export(cube(5, 0, 0, 0), str(mate))
+        self.assert_not_checked("mate.step changed since its hash was written down", "block")
+
+    def test_a_process_that_dies_without_a_word(self):
+        with mock.patch.object(check, "look", dies_without_a_word):
+            self.assert_not_checked("the check crashed: its process ended with code 7", "bar", code=3)
+
+    def test_a_mating_file_that_is_not_there(self):
+        self.listing["parts"]["block"]["fits"]["file"] = "absent.step"
+        self.assert_not_checked("block: there is no mating file", "block")
+
+    def test_a_mate_point_in_no_solid(self):
+        self.listing["parts"]["block"]["fits"]["holds"] = [500, 0, 0]
+        self.assert_not_checked("block: no solid in the mating file holds [500, 0, 0]", "block")
+
+    def test_a_list_with_no_step_entry(self):
+        del self.listing["step"]
+        self.assert_not_checked("an STL alone can't be checked", "bar")
+
+    def test_a_part_with_no_stl_entry(self):
+        del self.listing["parts"]["bar"]["stl"]
+        self.assert_not_checked("bar: there is no STL", "bar")
+
+    def test_a_step_file_rewritten_while_it_is_read(self):
+        mate = self.folder / "mate.step"
+        cq.exporters.export(bar(), str(mate))
+        self.listing["parts"]["block"]["fits"].update(file="mate.step", sha256=sha256(mate))
+        load = cq.importers.importStep
+        for name, part in (("parts.step", "bar"), ("mate.step", "block")):
+            def rewritten(path):
+                if path.endswith(name):
+                    with open(path, "a") as file:
+                        file.write("\n")
+                return load(path)
+
+            with self.subTest(name), mock.patch.object(cq.importers, "importStep", rewritten):
+                (self.folder / "list.json").write_text(json.dumps(self.listing))
+                said = []
+                measure.check(self.folder / "list.json", [part], lambda *finding: said.append(finding))
+                self.assertIn(("unknown", f"{(self.folder / name).resolve()} changed while it was being read"), said)
 
     def test_no_fits_line(self):
         del self.listing["parts"]["bar"]["fits"]
@@ -278,7 +455,55 @@ class NotChecked(Parts):
     def test_a_crash_with_an_old_ready_answer_in_place(self):
         self.assertEqual(self.run_check("bar")[0], 0)
         (self.folder / "parts.step").write_text("ISO-10303-21;\nnot a STEP file\n")
-        self.assert_not_checked("the check crashed", "bar", code=3)
+        self.assert_not_checked("the check crashed: ValueError: STEP File could not be loaded", "bar", code=3)
+        answer = (self.out / "list.answer.txt").read_text()
+        self.assertIn(f"checked file: {(self.folder / 'parts.step').resolve()} sha256 ", answer)
+
+    def test_a_failure_of_the_command_itself(self):
+        self.out.write_text("a file where the folder should be")
+        run = self.start(self.folder / "list.json", stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        printed, error = run.communicate(timeout=60)
+        self.assertEqual((run.returncode, printed), (3, "not checked: the check crashed\n"))
+        self.assertIn("FileExistsError", error)
+
+    def test_an_interrupted_or_killed_run_leaves_no_process_behind(self):
+        for how in (signal.SIGINT, signal.SIGKILL):
+            with self.subTest(how.name):
+                endless = self.folder / f"{how.name}.json"  # one each: a child left by one must not answer for the next
+                os.mkfifo(endless)
+                run = self.start(endless, "--limit", "8", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                writer = self.wait_for_a_reader(endless)  # held open: the check's child now waits for ever
+                self.addCleanup(os.close, writer)
+                run.send_signal(how)
+                run.wait(timeout=5)
+                end = time.monotonic() + 15
+                with self.assertRaises(ProcessLookupError):
+                    while time.monotonic() < end:
+                        os.killpg(run.pid, 0)
+                        time.sleep(0.1)
+
+    def start(self, listing, *options, **streams):
+        """The command as it is typed, in a process group of its own."""
+        run = subprocess.Popen(
+            [sys.executable, "-B", "-m", "sprout.parts.check", str(listing), "bar", "--out", str(self.out), *options],
+            cwd=Path(__file__).parents[2], text=True, start_new_session=True, **streams)
+
+        def stop():
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(run.pid, signal.SIGKILL)
+            run.wait()
+
+        self.addCleanup(stop)
+        return run
+
+    def wait_for_a_reader(self, pipe):
+        end = time.monotonic() + 60
+        while True:
+            try:
+                return os.open(pipe, os.O_WRONLY | os.O_NONBLOCK)
+            except OSError:  # nothing has it open to read yet
+                self.assertLess(time.monotonic(), end, "the check never opened its list")
+                time.sleep(0.05)
 
     def test_an_old_answer_is_gone_even_when_no_new_one_is_written(self):
         self.assertEqual(self.run_check("bar")[0], 0)
@@ -295,11 +520,12 @@ class Calls(Parts):
             stand_in = lambda first, *args, **kwargs: FINDS_NOTHING.get(name, first)
             does_nothing = mock.patch.object(owner, name, stand_in)
             with self.subTest(call=f"{owner.__name__}.{name}"), does_nothing:
+                said = set()
                 try:
-                    noes, unknowns, _ = measure.check(self.folder / "list.json", ["bar", "block"])
+                    measure.check(self.folder / "list.json", ["bar", "block"], lambda kind, _: said.add(kind))
                 except Exception:
                     continue
-                self.assertTrue(noes or unknowns)
+                self.assertTrue(said - {"note"})
 
 
 if __name__ == "__main__":

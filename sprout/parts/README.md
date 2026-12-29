@@ -13,7 +13,8 @@ the files and writes nothing else. It never runs a model. Open only STEP and STL
 | `not checked`, with each `could not check:` | 2 |
 | `not checked`, because the check crashed | 3 |
 
-A `no:` wins over anything that could not be checked. It gives up after 300 seconds (`--limit`).
+A `no:` wins over anything that could not be checked, a timeout or a crash included: what was found before the check
+stopped stays in the answer. It gives up after 300 seconds (`--limit`).
 
 ## What it asks
 
@@ -64,8 +65,9 @@ A JSON file, beside the files it names. Sizes are in mm, points in the file's ow
 - A named part needs at least one of `overall`, `slices` (the outer x and y size at height `z`) and `holes` (a round
   hole along `x`, `y` or `z`; `center` is where its size is taken).
 - `fits` is `"none"`, or the mating part: its STEP file, that file's sha256, a point its solid holds, and how it sits
-  against this part (`turn`, degrees about x, then y, then z through the origin; then `move`). Each gap gives a point on
-  a face of this part and a point on the facing face of the mating part, in the mating part's own coordinates.
+  against this part (`turn`, degrees about x, then y, then z through the origin; then `move`; either may be left out).
+  Each gap gives a point on a face of this part and a point on the facing face of the mating part, in the mating part's
+  own coordinates.
 
 ## Tests
 

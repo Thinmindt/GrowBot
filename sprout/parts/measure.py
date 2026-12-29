@@ -50,27 +50,40 @@ ENTRIES = {
 
 
 class Findings:
-    def __init__(self):
-        self.noes, self.unknowns, self.notes = [], [], []
+    """Says each finding as it is made, so that what was found is kept if the check stops part way."""
+
+    def __init__(self, say):
+        self.say = say
 
     def no(self, text):
-        self.noes.append(text)
+        self.say("no", text)
 
     def unknown(self, text):
-        self.unknowns.append(text)
+        self.say("unknown", text)
+
+    def note(self, text):
+        self.say("note", text)
 
     def read(self, path):
         """The file's bytes and their sha256, which the answer names."""
         data = path.read_bytes()
         sha256 = hashlib.sha256(data).hexdigest()
-        self.notes.append(f"checked file: {path.resolve()} sha256 {sha256}")
+        self.note(f"checked file: {path.resolve()} sha256 {sha256}")
         return data, sha256
+
+    def unchanged_solids(self, path, sha256):
+        """solids_in(path), or None if the file is no longer the one whose sha256 the answer names."""
+        solids = solids_in(path)
+        if hashlib.sha256(path.read_bytes()).hexdigest() == sha256:
+            return solids
+        self.unknown(f"{path} changed while it was being read")
+        return None
 
     def expect(self, name, measured, listed, within):
         shown = ", ".join(f"{value:.6g}" for value in measured)
         wanted = ", ".join(f"{value:.6g}" for value in listed)
-        self.notes.append(f"measured {name}: {shown} (wanted {wanted})")
-        if not all(abs(a - b) <= within + 1e-9 for a, b in zip(measured, listed, strict=True)):
+        self.note(f"measured {name}: {shown} (wanted {wanted})")
+        if not all(abs(a - b) <= within for a, b in zip(measured, listed, strict=True)):
             self.no(f"{name} is {shown}, not {wanted}")
 
 
@@ -111,6 +124,8 @@ def empty_run(solid, point, way):
     line = cq.Edge.makeLine(point - way * FAR, point + way * FAR)
     spans = [sorted((end.Center() - point).dot(way) for end in edge.Vertices())
              for edge in line.intersect(solid).Edges()]
+    if any(start < 0 < stop for start, stop in spans):
+        return None  # the point itself is in material
     back = [stop for start, stop in spans if stop <= 0]
     forward = [start for start, stop in spans if start >= 0]
     return (max(back), min(forward)) if back and forward else None
@@ -153,7 +168,7 @@ def check_sizes(name, part, solid, found):
 
 def read_stl(data):
     """The triangles of an STL file, binary or text, three corners each."""
-    if len(data) >= 84 and len(data) == 84 + 50 * int.from_bytes(data[80:84], "little"):
+    if len(data) == 84 + 50 * int.from_bytes(data[80:84], "little"):
         record = np.dtype([("normal", "<f4", 3), ("corners", "<f4", (3, 3)), ("attribute", "<u2")])
         return np.frombuffer(data, record, offset=84)["corners"].astype(float)
     words = data.split()
@@ -176,6 +191,9 @@ def check_stl(name, part, solid, folder, found):
         found.unknown(f"{name}: there is no STL")
         return
     triangles = read_stl(found.read(path)[0])
+    if not len(triangles):
+        found.no(f"{name}: the STL holds no triangle")
+        return
     count = open_edges(triangles)
     if count:
         found.no(f"{name}: the STL isn't watertight ({count} edges)")
@@ -206,15 +224,24 @@ def check_fit(name, part, solid, folder, found):
         found.unknown(f"{name}: there is no 'fits' line")
         return
     if fits == "none":
-        found.notes.append(f"{name} fits: none")
+        found.note(f"{name} fits: none")
         return
     path = folder / fits["file"]
+    if not path.exists():
+        found.unknown(f"{name}: there is no mating file {path}")
+        return
     if found.read(path)[1] != fits["sha256"]:
         found.unknown(f"{name}: the mating part's file {path} changed since its hash was written down")
         return
-    mate = holding(solids_in(path)[0], fits["holds"])
+    read = found.unchanged_solids(path, fits["sha256"])
+    if read is None:
+        return
+    mate = holding(read[0], fits["holds"])
+    if mate is None:
+        found.unknown(f"{name}: no solid in the mating file holds {fits['holds']}")
+        return
     shared = solid.intersect(seated(mate, fits)).Volume()
-    found.notes.append(f"measured {name} on its mating part: {shared:.3f} mm3 shared")
+    found.note(f"measured {name} on its mating part: {shared:.3f} mm3 shared")
     if shared > SHARED_WITHIN:
         found.no(f"{name} overlaps its mating part by {shared:.3f} mm3")
     if not fits.get("gaps"):
@@ -260,8 +287,10 @@ def check_list(path, names, found):
         found.unknown("there is no STEP file, and an STL alone can't be checked")
         return
 
-    found.read(step)
-    solids, loose = solids_in(step)
+    read = found.unchanged_solids(step, found.read(step)[1])
+    if read is None:
+        return
+    solids, loose = read
     if loose:
         found.no("the STEP file holds surfaces outside any solid: a body that isn't closed")
     matched = {}
@@ -278,14 +307,12 @@ def check_list(path, names, found):
 
     for name in parts:
         if name not in names:
-            found.notes.append(f"not checked for printing: {name}")
+            found.note(f"not checked for printing: {name}")
     for name in names:
         if name in matched:
             check_printed(name, parts[name], matched[name], path.parent, found)
 
 
-def check(path, names):
-    """(noes, unknowns, notes) for the parts `names` of the size list at `path`."""
-    found = Findings()
-    check_list(path, names, found)
-    return found.noes, found.unknowns, found.notes
+def check(path, names, say):
+    """Say each "no", "unknown" and "note" about the parts `names` of the size list at `path`."""
+    check_list(path, names, Findings(say))
