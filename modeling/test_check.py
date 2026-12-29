@@ -12,13 +12,14 @@ from unittest import mock
 import cadquery as cq
 
 import check
+import leg_joint
 
 
-def run(*args):
-    """The check's exit code and what it printed."""
+def run(*args, script=check):
+    """A script's exit code and what it printed."""
     printed = io.StringIO()
     with tempfile.TemporaryDirectory() as out, contextlib.redirect_stdout(printed):
-        code = check.main(["--out", out, *args])
+        code = script.main(["--out", out, *args])
     return code, printed.getvalue()
 
 
@@ -55,9 +56,10 @@ class CheckTest(unittest.TestCase):
     def test_every_listed_call_is_covered(self):
         for owner, name in check.CALLS:
             does_nothing = mock.patch.object(owner, name, lambda first, *args, **kwargs: first)
+            script = leg_joint if (owner, name) in check.LEG_JOINT_CALLS else check
             with self.subTest(call=f"{owner.__name__}.{name}"), does_nothing:
                 try:
-                    code, _ = run()
+                    code, _ = run(script=script)
                 except (Exception, SystemExit):
                     continue
                 self.assertNotEqual(code, 0)

@@ -28,7 +28,19 @@ SIDES = (">X", "<X", ">Y", "<Y")
 APART_IN_PICTURE = 25
 EDGES_OF_BOTH_PARTS = 27 + 24
 
-# The CadQuery calls a model may rely on. test_check.py shows that the check fails when any one of them stops working.
+# leg_joint.py makes these and the check does not, so it is leg_joint.py that fails without them.
+LEG_JOINT_CALLS = (
+    (cq.Workplane, "wires"),
+    (cq.Workplane, "chamfer"),
+    (cq.Workplane, "circle"),
+    (cq.Workplane, "rotate"),
+    (cq.selectors, "LengthNthSelector"),
+    (cq.Edge, "makeLine"),
+    (cq.Shape, "intersect"),
+    (cq.Shape, "Solids"),
+)
+
+# The CadQuery calls a model may rely on. test_check.py shows that a script fails when any one of them stops working.
 CALLS = (
     (cq.Workplane, "box"),
     (cq.Workplane, "faces"),
@@ -47,6 +59,7 @@ CALLS = (
     (cq.Compound, "makeCompound"),
     (cq.exporters, "export"),
     (cq.importers, "importStep"),
+    *LEG_JOINT_CALLS,
 )
 
 
