@@ -112,6 +112,11 @@ class Ready(Parts):
         self.assertEqual(code, 0, answer)
         self.assertIn("not checked for printing: bar\n", answer)
 
+    def test_there_is_no_default_folder_for_the_answer(self):
+        with contextlib.redirect_stderr(io.StringIO()) as said, self.assertRaises(SystemExit):
+            check.main([str(self.folder / "list.json"), "bar"])
+        self.assertIn("required: --out", said.getvalue())
+
 
 class DontPrint(Parts):
     def assert_no(self, reason, *names):
