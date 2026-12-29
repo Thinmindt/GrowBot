@@ -217,9 +217,11 @@ def check_files(name, part, size, out):
     cq.exporters.export(part, str(step))
     cq.exporters.export(part, str(stl))
     expect(f"{name} STEP says millimetres", STEP_MILLIMETRES in step.read_text(), True, 0)
-    box = cq.importers.importStep(str(step)).val().BoundingBox()
+    read_back = cq.importers.importStep(str(step))
+    box = read_back.val().BoundingBox()
     for axis, measured, wanted in zip("xyz", (box.xlen, box.ylen, box.zlen), size):
         expect(f"{name} STEP size {axis}", measured, wanted, 0.001)
+    expect(f"{name} STEP, mm3", volume(read_back), volume(part), 1)
     triangles = read_stl(stl)
     expect(f"{name} STL edges not shared by exactly two triangles", edges_not_shared_by_two(triangles), 0, 0)
     expect(f"{name} STL, mm3", mesh_volume(triangles), volume(part), 1)
