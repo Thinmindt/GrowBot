@@ -1,0 +1,8 @@
+{
+  "units": "g, mm, g*mm^2",
+  "axes": "+x camera end, +y the robot's right, +z out of the screen; zero as in body/stock/body.xml",
+  "phone_g": 199,
+  "battery_mm": [-50, 0, -7],
+  "backplate_mm": [0, 0, 10.3],
+  "parts": []
+}
