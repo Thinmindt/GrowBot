@@ -1,4 +1,4 @@
-"""leg_joint.py passes its parts, and fails on a wrong size, an overlap or a wrong file.
+"""leg_joint.py passes its parts, and fails on a wrong size, an overlap or a wrong STEP or STL file.
 
     python -m unittest discover modeling
 """

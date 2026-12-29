@@ -11,7 +11,7 @@ the agent can build a part, measure it, and see whether two parts fit. It change
 | [check.py](check.py) | models two parts, checks their sizes, fit and files; `CALLS` lists the CadQuery calls a model may rely on |
 | [test_check.py](test_check.py) | shows that the check fails on a wrong part or a wrong file, and that a script fails on a listed call that does nothing |
 | [leg_joint.py](leg_joint.py) | models the [leg joint](#leg-joint) and checks its sizes, fit and files |
-| [test_leg_joint.py](test_leg_joint.py) | shows that `leg_joint.py` fails on a wrong size, an overlap or a wrong file |
+| [test_leg_joint.py](test_leg_joint.py) | shows that `leg_joint.py` fails on a wrong size, an overlap or a wrong STEP or STL file |
 
 ## Install
 
