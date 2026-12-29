@@ -170,9 +170,9 @@ def build(path, bodies=gb.BODY_DIR):
                          'or digit, not "stock": %s' % name)
     if os.path.exists(dest):
         raise ValueError('body/%s already exists; remove it or rename the numbers file' % name)
-    # Beside body/, on its filesystem, so one rename publishes the whole folder or none of it.
     numbers = canon.load(path)
     check(numbers)
+    # Beside body/, on its filesystem, so one rename publishes the whole folder or none of it.
     with tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.abspath(bodies))) as tmp:
         folder = os.path.join(tmp, name)
         make(numbers, folder)
