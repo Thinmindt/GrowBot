@@ -10,6 +10,7 @@ import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { createOriginServer, originRefusal, guard, configAnswer, CONFIG_SLUG, CAPS } from './origin-server.mjs';
 import { createStore } from './origin-store.mjs';
+import { createWalks } from './origin-walks.mjs';
 import { painterFor, pickable, PAINTERS } from './origin-dream-art.mjs';
 import { BrainDial } from '../app/brain-dial.js';
 
@@ -68,20 +69,20 @@ test('run from the command line, it refuses a localhost origin or no OPENROUTER_
     return [Number(out.match(/^creature origin on 127\.0\.0\.1:(\d+) for https:\/\/box\.example\.ts\.net:8443/)[1]), out.match(/dream pictures: (.*)\n/)[1]];
   };
   const config = async (p) => {
-    const { da, painter: { choices: _, ...painter } } = JSON.parse((await request(p, { path: '/api/config' })).text);
-    return [da, painter];
+    const { da, painter: { choices: _, ...painter }, walklog } = JSON.parse((await request(p, { path: '/api/config' })).text);
+    return [da, painter, walklog];
   };
   // With no DREAM_ART_PAINTER, the environment's default painter, on the shipped list, is on; DREAM_ART_PAINTER=off turns it off.
   const [port, painter] = await start({});
   assert.equal(painter, 'google/gemini-3.1-flash-image');
-  assert.deepEqual(await config(port), [1, { source: 'default', slug: 'google/gemini-3.1-flash-image' }]);
+  assert.deepEqual(await config(port), [1, { source: 'default', slug: 'google/gemini-3.1-flash-image' }, 0]);
   // A pick of off reaches the running origin with no restart.
   fs.writeFileSync(pick, 'off\n');
-  assert.deepEqual(await config(port), [0, { source: 'none', cause: 'pick_off' }]);
+  assert.deepEqual(await config(port), [0, { source: 'none', cause: 'pick_off' }, 0]);
   fs.rmSync(pick); // so the next off comes from DREAM_ART_PAINTER alone
-  const [offPort, offPainter] = await start({ DREAM_ART_PAINTER: 'off' });
+  const [offPort, offPainter] = await start({ DREAM_ART_PAINTER: 'off', ORIGIN_WALK_DIR: store }); // a folder for walks turns their recording on
   assert.equal(offPainter, 'off (env_off)');
-  assert.deepEqual(await config(offPort), [0, { source: 'none', cause: 'env_off' }]);
+  assert.deepEqual(await config(offPort), [0, { source: 'none', cause: 'env_off' }, 1]);
   // A DREAM_ART_PAINTER not on the list: off, and the first lines say why.
   const [, offListPainter] = await start({ DREAM_ART_PAINTER: 'x/not-on-list' });
   assert.equal(offListPainter, 'off (not_listed: x/not-on-list)');
@@ -90,7 +91,7 @@ test('run from the command line, it refuses a localhost origin or no OPENROUTER_
   assert.equal((await request(port, write('POST', '/api/painter', JSON.stringify({ slug })))).status, 200);
   const [againPort, againPainter] = await start({});
   assert.equal(againPainter, slug);
-  assert.deepEqual(await config(againPort), [1, { source: 'picked', slug }]);
+  assert.deepEqual(await config(againPort), [1, { source: 'picked', slug }, 0]);
 });
 
 test('the guard: the right Host, and the origin\'s own Origin on every write and on any read that names one', () => {
@@ -108,10 +109,10 @@ test('the guard: the right Host, and the origin\'s own Origin on every write and
   }
 });
 
-test('the config answer has exactly the nine keys, with a nonzero updatedAt and the painter named without its shapes, with the choices', () => {
+test('the config answer has exactly the eleven keys, with a nonzero updatedAt and the painter named without its shapes, with the choices', () => {
   const choice = { source: 'picked', slug: 'x/p', painter: { model: 'x/p', shapes: {} } };
   const choices = [{ slug: 'x/p' }, { slug: 'x/t', trial: true }];
-  assert.deepEqual(configAnswer(1765500000000, choice, choices), { ok: true, fast: CONFIG_SLUG, active: CONFIG_SLUG, dream: CONFIG_SLUG, fallback: CONFIG_SLUG, fe: 2, da: 1, painter: { source: 'picked', slug: 'x/p', choices }, updatedAt: 1765500000000 });
+  assert.deepEqual(configAnswer(1765500000000, choice, choices), { ok: true, fast: CONFIG_SLUG, active: CONFIG_SLUG, dream: CONFIG_SLUG, fallback: CONFIG_SLUG, fe: 2, da: 1, painter: { source: 'picked', slug: 'x/p', choices }, walklog: 0, vmcompare: 'same', updatedAt: 1765500000000 });
 });
 
 test('the page turns its fast ear on, with its longer cut, from the config answer', () => {
@@ -407,7 +408,7 @@ test('every /api route the page calls is answered, or is on the not-here list', 
   const appDir = fileURLToPath(new URL('../app/', import.meta.url));
   const files = fs.readdirSync(appDir, { recursive: true }).filter((f) => /\.(html|m?js)$/.test(f));
   const called = new Set(files.flatMap((f) => apiRoutes(fs.readFileSync(path.join(appDir, f), 'utf8'))));
-  const { port } = await start(t);
+  const { port } = await start(t, { walks: createWalks('unused') }); // `{}` is no walk file, so nothing is written
   const notHere = [];
   for (const route of called) {
     const answers = [await request(port, { path: route }), await request(port, write('POST', route, '{}'))];
@@ -581,7 +582,7 @@ test('the page\'s own brain dial loads the listed models from /api/models', asyn
     const res = await request(port, { path: url });
     return new Response(res.text, { status: res.status });
   });
-  await BrainDial.load(true); // a failed load is the panel's "brain list is offline right now" (app/v3/next.html:11013)
+  await BrainDial.load(true); // a failed load is the panel's "brain list is offline right now" (app/v3/next.html:11015)
   assert.deepEqual(BrainDial.simple().map((m) => m.id), Object.keys(SHIPPED));
 });
 

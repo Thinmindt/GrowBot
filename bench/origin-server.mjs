@@ -6,9 +6,8 @@
  * page, journal and brain run on this computer instead of growbot.dev. It listens on 127.0.0.1
  * only and sits behind `tailscale serve` on its own HTTPS port (never Funnel). It answers the
  * page's /api calls: fixed answers for config and device, the journal and episodes store
- * (origin-store.mjs), the brain's lanes through OpenRouter and the brain dial's catalog of the
- * listed models (origin-brain.mjs), dream pictures on
- * OpenRouter's Images API (origin-dream-art.mjs), the dream painter pick from the phone's settings
+ * (origin-store.mjs), walk recordings (origin-walks.mjs), the brain's lanes through OpenRouter and the
+ * brain dial's catalog of the listed models (origin-brain.mjs), dream pictures on OpenRouter's Images API (origin-dream-art.mjs), the dream painter pick from the phone's settings
  * screen and hearing through a local whisper server. Everything else under /api answers 501.
  * The painter pick's only guard is the Origin check in `guard`, which stops only other sites' pages in
  * a browser: any device on the tailnet, or program on this computer, that sends the origin's own Origin
@@ -21,7 +20,8 @@
  *   ORIGIN_THIRD_PARTY_DIR (default bench/third-party), ORIGIN_BRAIN_MAP (default bench/origin-brain-map.json),
  *   DREAM_ART_PAINTER (an OpenRouter image model, default google/gemini-3.1-flash-image, or off), the
  *   painter when there is no pick from the painter list (bench/origin-use.mjs or the phone) if it is on that list,
- *   and off whatever the pick.
+ *   and off whatever the pick. ORIGIN_WALK_DIR (an existing folder, the watch filter's raw folder) turns walk
+ *   recordings on.
  *   The tests set ORIGIN_PAINTER_PICK to keep their pick apart from the checkout's; on the box it stays
  *   unset, since bench/origin-use.mjs writes only bench/origin-painter-pick.
  */
@@ -34,6 +34,7 @@ import crypto from 'node:crypto';
 import { pipeline } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { createStore } from './origin-store.mjs';
+import { createWalks } from './origin-walks.mjs';
 import { callBrain, modelCatalog, OPENROUTER_BASE } from './origin-brain.mjs';
 import { dreamArt, painterFor, pickable, pickPainter, createArtGuard, PAINTERS, PICK } from './origin-dream-art.mjs';
 
@@ -44,7 +45,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const CONFIG_SLUG = 'google/gemini-3.8-flash';
 
 // Body caps, counted while reading. The journal's is the cap the page itself writes for (81,920).
-export const CAPS = { journal: 81920, episodes: 1024 * 1024, brain: 8 * 1024 * 1024, hearing: 10 * 1024 * 1024, art: 16 * 1024, painter: 1024 };
+export const CAPS = { journal: 81920, episodes: 1024 * 1024, brain: 8 * 1024 * 1024, hearing: 10 * 1024 * 1024, art: 16 * 1024, painter: 1024, walk: 10 * 1024 * 1024 };
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -109,13 +110,14 @@ export function painterAnswer({ painter, ...named }, choices) {
   return { ...named, choices };
 }
 
-// Exactly nine keys. `updatedAt` must be there and nonzero: the page reads its fleet flags only
+// Exactly eleven keys. `updatedAt` must be there and nonzero: the page reads its fleet flags only
 // from an answer that has it. `da` is 1 while there is a painter: the page loads its dream stage on
 // the next load after it stores that. `painter` is painterAnswer's, for the settings screen's painter
-// row (`fallback` is the brain's). Never `raw` (redaction off on any origin), `bld` (build reloads),
-// `wall`, `fishwa` or `fellBack`.
-export function configAnswer(updatedAt, choice, choices) {
-  return { ok: true, fast: CONFIG_SLUG, active: CONFIG_SLUG, dream: CONFIG_SLUG, fallback: CONFIG_SLUG, fe: 2, da: choice.painter ? 1 : 0, painter: painterAnswer(choice, choices), updatedAt };
+// row (`fallback` is the brain's). `walklog` is 1 while there is a folder for walk recordings: the page
+// then records every walk and posts it to /api/walk. `vmcompare` keeps picture compares on the waking
+// model. Never `raw` (redaction off on any origin), `bld` (build reloads), `wall`, `fishwa` or `fellBack`.
+export function configAnswer(updatedAt, choice, choices, walks) {
+  return { ok: true, fast: CONFIG_SLUG, active: CONFIG_SLUG, dream: CONFIG_SLUG, fallback: CONFIG_SLUG, fe: 2, da: choice.painter ? 1 : 0, painter: painterAnswer(choice, choices), walklog: walks ? 1 : 0, vmcompare: 'same', updatedAt };
 }
 
 function sendText(res, status, text) {
@@ -200,7 +202,7 @@ async function api(req, res, url, opts, note) {
   const sid = url.searchParams.get('sid');
   const m = req.method;
 
-  if (p === '/api/config') return sendJson(res, 200, configAnswer(opts.startedAt, opts.choosePainter(), opts.choices));
+  if (p === '/api/config') return sendJson(res, 200, configAnswer(opts.startedAt, opts.choosePainter(), opts.choices, opts.walks));
   if (p === '/api/models') return sendJson(res, 200, modelCatalog(opts.brainMap));
   // A device token of the server's own; nothing checks it later.
   if (p === '/api/device' && m === 'POST') {
@@ -237,6 +239,11 @@ async function api(req, res, url, opts, note) {
     return sendJson(res, out.status, out.json);
   }
 
+  if (p === '/api/walk' && m === 'POST' && opts.walks) {
+    const out = await opts.walks(await readBody(req, CAPS.walk));
+    return sendJson(res, out.status, out.json);
+  }
+
   if (p === '/api/llm' && target === 'groq-audio') {
     return hear(res, await readBody(req, CAPS.hearing), req.headers['content-type'], opts.whisperUrl);
   }
@@ -267,8 +274,9 @@ async function api(req, res, url, opts, note) {
 
 // `choosePainter` (painterFor's answer) is asked on every call; with none passed there are no dream pictures.
 // `painters` is the painter list as the server holds it, and a pick from the phone is checked against it
-// and written to `pickFile`; with none passed there is nothing to pick.
-export function createOriginServer({ originUrl, appDir, thirdPartyDir, store, brainMap, brainBase, brainKey, whisperUrl, choosePainter = () => ({ source: 'none' }), painters = {}, pickFile, artGuard = createArtGuard() }) {
+// and written to `pickFile`; with none passed there is nothing to pick. `walks` (createWalks) keeps the walk
+// recordings; with none passed there is no route for them and the page records nothing.
+export function createOriginServer({ originUrl, appDir, thirdPartyDir, store, brainMap, brainBase, brainKey, whisperUrl, walks, choosePainter = () => ({ source: 'none' }), painters = {}, pickFile, artGuard = createArtGuard() }) {
   const u = new URL(originUrl);
   const opts = {
     host: u.host,
@@ -280,6 +288,7 @@ export function createOriginServer({ originUrl, appDir, thirdPartyDir, store, br
     brainBase,
     brainKey,
     whisperUrl,
+    walks,
     choosePainter,
     choices: pickable(painters),
     pickPainter: (slug) => pickPainter(painters, slug, pickFile),
@@ -345,6 +354,7 @@ if (path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
     brainBase: OPENROUTER_BASE,
     brainKey,
     whisperUrl: env.WHISPER_URL,
+    walks: env.ORIGIN_WALK_DIR && createWalks(env.ORIGIN_WALK_DIR),
     choosePainter,
     painters,
     pickFile,

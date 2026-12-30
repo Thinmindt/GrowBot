@@ -151,14 +151,15 @@ cat bench/pages/ar-camera.html bench/pages/ar-camera.mjs | sha256sum | cut -c1-1
 
 ## The watch filter
 
-[watch-filter.mjs](watch-filter.mjs) is a separate script, not part of the server, and the server
-never reads its folders. It takes what Sprout's page downloads on the phone and writes a cut-down
+[watch-filter.mjs](watch-filter.mjs) is a script of its own, run once a day. It takes
+Sprout's walk recordings, which the creature origin puts in its raw folder ([Walk
+recordings](#walk-recordings)), and what else the page downloads on the phone, and writes a cut-down
 copy for an agent seat that learns from Sprout's play:
 
-- **In (the raw folder):** walk files (open Sprout with `?imulog=1`; one `imu-walk-<n>-<time>.json` per
-  walk), soul snapshots (`growbot-soul-snapshot.json`, from the MIND tab), and journal rows (a JSON
+- **In (the raw folder):** walk files (one `imu-walk-<n>-<time>.json` per walk or spin), soul snapshots (`growbot-soul-snapshot.json`, from the MIND tab), and journal rows (a JSON
   array of the page's `{t, e, ...}` rows, for a journal feed that does not exist yet). Files are told
   apart by what is in them, not by name. `?imulog=act` and `?imulog=still` files are refused whole.
+  A walk that is there twice, as a stored file and a download, counts once, by its number and start time.
   The raw folder holds the person's words in clear (the snapshot keeps the last exchanges and a day
   log), so it must sit where no seat can mount it.
 - **Out (the output folder):** one `session-<n>.jsonl` per page load, `unanchored.jsonl`, and
@@ -174,7 +175,7 @@ copy for an agent seat that learns from Sprout's play:
 - **Times** are seconds from the session's start. A session is one page load: a walk file's load is
   its anchor's wall time less its page time, and its samples are already timed from the load. A
   snapshot or journal row goes to the latest load with a walk file before it, within 14 days. That may
-  be an earlier load than its own, since a load with no walk file (Sprout opened without `?imulog=1`)
+  be an earlier load than its own, since a load with no walk file
   leaves no trace, so a large `t_s` on a snapshot can mean a later visit. With no such load, a row goes
   to `unanchored.jsonl` with no time. No wall-clock time is written. Session numbers are kept across
   runs in `.watch-filter-state.json` in the raw folder; a run stops if that file is there and
@@ -213,10 +214,11 @@ citing the line that writes it: the walk header's eight and the snapshot's at ea
 have no list yet, so all their dropped keys are unlisted. A rise in a place's unlisted count says the
 page writes a key nobody has decided on.
 
-The tables and the key list were read from commit `b764888f` of this fork (`tables` in the summary
-and on each session row), from five files (`FROM_FILES`), so a code the page adds later shows up as a
+The tables and the key list were read from commit `c0e05d00` of this fork (`tables` in the summary
+and on each session row), from six files (`FROM_FILES`), so a code the page adds later shows up as a
 rise in `other`. A test compares those files' git hashes at HEAD with their hashes at that commit and
-fails when any differs; the tables and the key list are then read again and the commit moves for all
+fails when any differs (`visual-memory.js` is on the list for its compare function, which picks the model
+that picture compares run on); the tables and the key list are then read again and the commit moves for all
 of them at once. The fork has no CI, so the test catches a change only when someone runs it; the pull
 request template asks for it on any change to `app/` or `policies/index.json`. The phone runs the
 deployed page, not this fork, so on the live feed the unlisted counts by place are the only sign that
@@ -263,7 +265,8 @@ unset k
 
 Optional: `ORIGIN_APP_DIR` (default `app/`), `ORIGIN_THIRD_PARTY_DIR` (default `bench/third-party/`,
 git-ignored), `ORIGIN_BRAIN_MAP` (default [origin-brain-map.json](origin-brain-map.json), the brain's
-list of slugs, below), `DREAM_ART_PAINTER` (the dream painter when none is picked, below). Then, on the
+list of slugs, below), `DREAM_ART_PAINTER` (the dream painter when none is picked, below),
+`ORIGIN_WALK_DIR` (where walk recordings go; unset, none are made, [below](#walk-recordings)). Then, on the
 computer that runs Tailscale, next to the bench's mapping on 443:
 
 ```bash
@@ -336,7 +339,7 @@ refused); and a GET that names an Origin must name that one.
 
 | Path | Answer |
 |---|---|
-| `GET /api/config` | `{ok, fast, active, dream, fallback, fe: 2, da, painter, updatedAt}`, every lane `google/gemini-3.8-flash`, `fe` 2 the page's fast ear, which sends your words to whisper about 0.8 s early, in the pause that ends a sentence (off for every phone with `fe: 0`, from its next load; for one phone with `?fastear=0` in the address, which a Home Screen app has no bar for), `da` 1 while there is a dream painter and 0 when it is off, `painter` the dream painter and the painters a pick may name, for the phone's settings screen ([The painter dial](#the-painter-dial)), `updatedAt` the server's start. Never `raw`, `bld`, `wall`, `fishwa` or `fellBack`. |
+| `GET /api/config` | `{ok, fast, active, dream, fallback, fe: 2, da, painter, walklog, vmcompare, updatedAt}`, every lane `google/gemini-3.8-flash`, `fe` 2 the page's fast ear, which sends your words to whisper about 0.8 s early, in the pause that ends a sentence (off for every phone with `fe: 0`, from its next load; for one phone with `?fastear=0` in the address, which a Home Screen app has no bar for), `da` 1 while there is a dream painter and 0 when it is off, `painter` the dream painter and the painters a pick may name, for the phone's settings screen ([The painter dial](#the-painter-dial)), `walklog` 1 while `ORIGIN_WALK_DIR` is set and 0 when it is not ([Walk recordings](#walk-recordings)), `vmcompare` `same`, which keeps picture compares on the waking model, `updatedAt` the server's start. Never `raw`, `bld`, `wall`, `fishwa` or `fellBack`. |
 | `POST /api/device` | a new random token and device id; nothing checks them later |
 | `GET /api/device` | `{ok: true, hasPass: true}`, and no money fields |
 | `/api/hit`, `/api/ev` | 204, nothing kept |
@@ -346,6 +349,7 @@ refused); and a GET that names an Origin must name that one.
 | `/api/models` | the brain dial's list of models, below |
 | `POST /api/dream-art` | dream pictures, below |
 | `POST /api/painter` | the dream painter pick from the phone's settings screen ([The painter dial](#the-painter-dial)) |
+| `POST /api/walk` | one walk recording, only while `ORIGIN_WALK_DIR` is set ([Walk recordings](#walk-recordings)) |
 | anything else | 501 `{"error":"not_here"}`: the backup ears, fish voice, gallery, redeem, transfer, feedback |
 
 Those are the test's `NOT_HERE` list ([origin-server.test.mjs](origin-server.test.mjs)). The test
@@ -355,7 +359,8 @@ page no longer calls or the origin now answers. Run it after changing `app/` too
 does not serve fails it until the origin serves it or the list names it.
 
 Bodies are capped as they arrive: the journal at 81,920 bytes (the page's own figure), episodes 1 MiB,
-the brain 8 MiB, hearing 10 MiB, dream pictures 16 KiB, a painter pick 1 KiB; past the cap the answer is 413.
+the brain 8 MiB, hearing 10 MiB, dream pictures 16 KiB, a painter pick 1 KiB, a walk
+recording 10 MiB; past the cap the answer is 413.
 
 **The store** ([origin-store.mjs](origin-store.mjs)) keeps everything under `ORIGIN_STORE_DIR` (mode
 700), which must be outside the repository and where no agent seat can mount it: the rows are
@@ -468,9 +473,43 @@ that is not JSON counts as a strike and logs a `listen` row with `skip: "err"` (
 `:8732`). Two strikes turn the ear off until the page reloads (`:8714`), so `brain_busy` and
 `brain_down`, which clear on their own, stay JSON. Picture memory compares on
 `google/gemini-2.5-flash`, which OpenRouter no longer serves and which is not on the list, so compares
-answer 500 `brain_setup` and the page calls picture memory unavailable. Opening the page with
-`?vmcompare=same` keeps compares on the waking model instead (`app/v3/visual-memory.js:393-394`); the
-page reads it from the address on every compare, so it stays in the bookmark.
+would answer 500 `brain_setup` and the page would call picture memory unavailable. So the config says
+`vmcompare: "same"`, which keeps compares on the waking model with nothing in the address
+(`app/v3/visual-memory.js:393-394`). A `?vmcompare=` in the address wins over it.
+
+### Walk recordings
+
+With `ORIGIN_WALK_DIR` set to the watch filter's raw folder, the page records every walk and spin by itself
+(the config's `walklog`, read at each walk's start) and posts the file here once nothing is moving. A small
+red square shows at the top right while one is being recorded. Make the folder first (mode 700): the origin
+will not make it. The service's unit sets it to `~/growbot-raw`. Without the setting there is no route and the
+page records only when its address asks, as a download. To turn it off with the unit in place, set it empty,
+`Environment=ORIGIN_WALK_DIR=`, in a drop-in ("Optional settings" under [Always on](#always-on)) and restart.
+On or off, a page that is already open keeps what it loaded with: close it and open it again.
+
+| Address, with the setting on | Recorded |
+|---|---|
+| nothing added, or any `imulog` value not named here | every walk and spin, sent here |
+| `?imulog=1` | the same |
+| `?imulog=0` | nothing; open a test creature this way |
+| `?imulog=act`, `?imulog=still` | as before: a gesture session, or stillness, as a download |
+| any, with cloud notes off | nothing (`act` and `still` still record) |
+
+- **On the phone.** A file is built and sent only while no walk, spin or stock get-up runs (the `?getup=lab` one
+  is not waited for). One that gets no `200` is tried again a minute later, while the others go on; after five
+  tries it becomes the download it used to be, for the raw folder by hand. A page closed before then loses it,
+  and a page closed mid-walk loses that walk.
+- **Here** ([origin-walks.mjs](origin-walks.mjs)), only a walk file is taken (400 otherwise). The server names
+  it from the walk's number and start time. A walk already there is answered `ok` and left as it was. A file is
+  written beside the folder and moved in whole, so the filter never reads half of one; a power cut can leave a
+  `growbot-raw-imu-walk-….part` there, safe to remove.
+- **Room.** The folder is capped at 200 MiB, about 25 ten-minute recordings or 1,600 of ten seconds. Full, it
+  answers 507 and deletes nothing: only the filter deletes, after 14 days.
+- **Delete does not reach them.** The page's cloud notes text says so. To remove one sooner, delete its file here
+  before the next filter run. After a run the walk is also in the output folder, in one `session-<n>.jsonl`. Find
+  that file first: its `walk` row has the recording's `header.walk`, and a `t_s` that is `header.anchor.perf_ms`
+  rounded to a whole millisecond, in seconds. Then delete both files. The session file also holds that page
+  load's other walks.
 
 **The contract.** One run of the capture records a buffered and a streamed answer from OpenRouter,
 sent as the origin sends a spoken turn, and the ear's answer to one second of a tone, each with its
@@ -768,7 +807,8 @@ until it reloads, gets `art_off`, and its breaker trips after three.
 [growbot-origin@.service](growbot-origin@.service) runs the origin as a system service, as the user
 named after the `@` (`growbot-origin@<user>.service`), from `~/growbot-bench`. `ORIGIN_URL` is the
 bench's `BENCH_ORIGIN` (from `~/.config/growbot-bench.env`, with no trailing slash) on port 8443, with
-the ports and folders of the command above and the shipped brain map. It starts when the system starts
+the ports and folders of the command above, `~/growbot-raw` for walk recordings and the shipped brain map.
+It starts when the system starts
 and starts again whenever the process ends (`Restart=always`). The origin's output and systemd's own
 lines (starts, exits, restarts) go to the journal: `journalctl -u growbot-origin@<user>`. Root opens no
 file in the user's home for it: a shell in the unit reads the env file as the user. It is a system
@@ -806,6 +846,7 @@ it holds port 8791 the service cannot listen, runs into its start limit and stay
 ss -ltn 'sport = :8791'      # nothing listed: no origin is running
 runuser -u <user> -- git -C /home/<user>/growbot-bench fetch --quiet origin    # main as the deploy will see it
 runuser -u <user> -- git -C /home/<user>/growbot-bench show origin/main:bench/growbot-origin@.service > /etc/systemd/system/growbot-origin@.service
+runuser -u <user> -- mkdir -p -m 700 /home/<user>/growbot-raw    # walk recordings; the origin does not make it
 mkdir -p -m 700 /etc/credstore.encrypted
 read -rs k; printf '%s' "$k" | systemd-creds encrypt --with-key=host --name=openrouter-key - /etc/credstore.encrypted/growbot-origin-openrouter-key; unset k
 f=$(mktemp); printf '%s\n' '<user> ALL=(root) NOPASSWD: /usr/bin/systemctl restart growbot-origin@<user>.service' > "$f"
@@ -816,7 +857,7 @@ systemctl is-active growbot-origin@<user>.service     # active
 curl -s -H 'Host: <machine>.<tailnet>.ts.net:8443' http://127.0.0.1:8791/api/config
 ```
 
-A commit that changes the unit file needs root to install it again from `origin/main` (the two
+A commit that changes the unit file needs root to install it again from `origin/main` (the three
 `runuser` lines above) and run `systemctl daemon-reload` before the next restart. The deploy does not
 check this.
 
@@ -1019,7 +1060,6 @@ match the page it serves.
    and the brain pick, which it keeps only when `origin-brain-map.json` lists it. Type `go()`. Every line must say
    `ok`.
 9. Close that tab and open the bookmark: this origin's address with the ending from step 4. Do not press pair.
-   `?vmcompare=same` is what keeps picture memory working (above).
 10. Check, and go back (below) if one fails and cannot be put right here:
     - the model row shows Gemini 3.8 Flash, or the brain pick that was kept;
     - Settings → brain lists this origin's models, and "use default" reads Gemini 3.8 Flash (look, don't pick);
@@ -1029,7 +1069,7 @@ match the page it serves.
       already made its folder), and its folder grows on later turns; if cloud notes were off in step 2, no new folder
       appears until the first dream, and only dreams write to it;
     - add the home-screen icon from the bookmark, open the creature from it, and have it know a face again: that
-      shows the icon kept `?vmcompare=same`.
+      shows picture memory works from the icon.
 11. Move the file off the phone (below).
 
 **To export again,** close every growbot.dev tab, so that no creature runs while the export reads. Delete the earlier

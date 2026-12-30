@@ -8,7 +8,7 @@ Description=GrowBot creature origin for %i (behind tailscale serve)
 [Service]
 User=%i
 WorkingDirectory=/home/%i/growbot-bench
-Environment=ORIGIN_PORT=8791 ORIGIN_STORE_DIR=/home/%i/growbot-origin-store WHISPER_URL=http://127.0.0.1:8178/inference
+Environment=ORIGIN_PORT=8791 ORIGIN_STORE_DIR=/home/%i/growbot-origin-store ORIGIN_WALK_DIR=/home/%i/growbot-raw WHISPER_URL=http://127.0.0.1:8178/inference
 # Decrypted by systemd before the start; a missing or unreadable file fails the unit before node runs.
 LoadCredentialEncrypted=openrouter-key:/etc/credstore.encrypted/growbot-origin-openrouter-key
 # BENCH_ORIGIN is the address the phone opens; the origin is the same name on port 8443.
