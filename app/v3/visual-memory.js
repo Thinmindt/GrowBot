@@ -390,7 +390,7 @@ function vmCompareSlug(slug,local){
   try{
     if(local||(slug!=="google/gemini-3.8-flash"&&slug!=="z-ai/glm-5.3-flash"))return slug;
     if(typeof brainChoice==="function"&&brainChoice()==="free")return slug;
-    var picked=new URLSearchParams(location.search).get("vmcompare");
+    var picked=new URLSearchParams(location.search).get("vmcompare")||(orCfg&&orCfg.vmcompare);   // the fork's own (growbot-72): its origin's config says "same"; a value in the address wins
     if(picked==="off"||picked==="same")return slug;
     return "google/gemini-2.5-flash";
   }catch(e){}
