@@ -344,8 +344,8 @@ refused); and a GET that names an Origin must name that one.
 | `GET /api/device` | `{ok: true, hasPass: true}`, and no money fields |
 | `/api/hit`, `/api/ev` | 204, nothing kept |
 | `/api/journal`, `/api/episodes` | the store, below |
-| `/api/llm?target=groq-audio` | the page's form, passed to `WHISPER_URL` with only its Content-Type, and dropped when the phone gives up; any failure is 503 `{"error":"ear_down"}` |
-| `/api/llm?target=openrouter`, `/api/llm-stream?target=openrouter` | the brain, below |
+| `POST /api/llm?target=groq-audio` | the page's form, passed to `WHISPER_URL` with only its Content-Type, and dropped when the phone gives up; any failure is 503 `{"error":"ear_down"}` |
+| `POST /api/llm?target=openrouter`, `POST /api/llm-stream?target=openrouter` | the brain, below |
 | `/api/models` | the brain dial's list of models, below |
 | `POST /api/dream-art` | dream pictures, below |
 | `POST /api/painter` | the dream painter pick from the phone's settings screen ([The painter dial](#the-painter-dial)) |

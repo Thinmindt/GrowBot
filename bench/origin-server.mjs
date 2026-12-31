@@ -244,10 +244,12 @@ async function api(req, res, url, opts, note) {
     return sendJson(res, out.status, out.json);
   }
 
-  if (p === '/api/llm' && target === 'groq-audio') {
+  // POST only, here and on the brain and dream pictures: `guard` lets a GET with no Origin through, which is
+  // what a link on any web page sends, and a call to whisper starts it.
+  if (p === '/api/llm' && m === 'POST' && target === 'groq-audio') {
     return hear(res, await readBody(req, CAPS.hearing), req.headers['content-type'], opts.whisperUrl);
   }
-  if ((p === '/api/llm' || p === '/api/llm-stream') && target === 'openrouter') {
+  if ((p === '/api/llm' || p === '/api/llm-stream') && m === 'POST' && target === 'openrouter') {
     const raw = (await readBody(req, CAPS.brain)).toString('utf8');
     return callBrain(res, raw, { stream: p === '/api/llm-stream', map: opts.brainMap, base: opts.brainBase, key: opts.brainKey, note });
   }
@@ -264,7 +266,7 @@ async function api(req, res, url, opts, note) {
     if (!opts.pickPainter(slug)) return sendJson(res, 400, { error: 'not_a_painter' });
     return sendJson(res, 200, painterAnswer(opts.choosePainter(), opts.choices));
   }
-  if (p === '/api/dream-art') {
+  if (p === '/api/dream-art' && m === 'POST') {
     const raw = (await readBody(req, CAPS.art)).toString('utf8');
     return dreamArt(res, raw, req.headers, { choosePainter: opts.choosePainter, prompt: opts.prompt, guard: opts.artGuard, base: opts.brainBase, key: opts.brainKey, note });
   }
