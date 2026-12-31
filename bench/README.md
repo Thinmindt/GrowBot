@@ -584,7 +584,7 @@ reads as that model's.
 [origin-dream-art.mjs](origin-dream-art.mjs) stands in for growbot.dev's `/api/dream-art`. When the
 config says `da: 1`, the page loads its dream stage on the next load (so pictures start on the
 second), and each dream asks for one picture: up to six sentences, up to four scene words and one of
-eight shapes. The route builds a prompt from those words and paints on OpenRouter's Images API with
+eight shapes. The route puts those words into its prompt (below) and paints on OpenRouter's Images API with
 the same key as the brain. The dream's words go to OpenRouter and the provider it routes to, never to
 the log. Nothing is stored.
 
@@ -597,6 +597,27 @@ pictures off, whatever the pick. The painter is read on every call, by the route
 more, and from the next load is told the dream the old way. With `off` the server still starts, and its
 first lines name the painter, or `off` and its cause, as in `off (not_listed: x/model)`. A pick takes effect at the next call; a running server's
 environment does not change, so changing `DREAM_ART_PAINTER` means a restart.
+
+**The prompt.** Its words are one text file, [origin-dream-prompt.txt](origin-dream-prompt.txt), used
+as written, line breaks included. The server reads it once, when it starts. These slots are filled in
+for each dream, and a line whose slot is empty is left out:
+
+| Slot | What it becomes |
+|---|---|
+| `{sentences}` | every sentence, numbered: `(1) ... (2) ...` |
+| `{sentence_1}` to `{sentence_6}` | that sentence alone; empty when the dream is shorter |
+| `{count}` | how many sentences |
+| `{scene_words}` | the scene words, with commas; empty when there are none |
+| `{shape}` | the page's shape, as in `9:16` |
+
+To change the words, edit the file and raise `PROMPT_VERSION` in `origin-dream-art.mjs`, in one pull
+request. A file that can't be used never stops the server or the pictures. It falls back to version 1,
+the older words kept in the code, and says why on stderr, without any of the file's words: `dream prompt:
+version 1 is used, because origin-dream-prompt.txt has an unknown slot`. The other reasons are a file
+that is missing, empty or over 4,000 characters, a stray brace, and a dream of 1 to 6 sentences that
+wouldn't show them all. That last one catches a line that holds a sentence beside a slot that can be
+empty. Each picture's log line has the version in `prompt` and the first 8 characters of the file's
+SHA-256 in `promptHash` (of version 1's code, when that is used).
 
 **What goes up.** `POST https://openrouter.ai/api/v1/images` with the key, the content type and
 `{model, prompt, aspect_ratio, quality, n: 1, response_format: "b64_json", provider: {data_collection:

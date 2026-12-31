@@ -1,0 +1,3 @@
+A soft, dreamlike painting of one wide scene, read left to right, one part per sentence: {sentences}
+Setting: {scene_words}.
+No words or letters.

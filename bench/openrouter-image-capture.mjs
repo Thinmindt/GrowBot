@@ -16,19 +16,19 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { OPENROUTER_BASE } from './origin-brain.mjs';
-import { painterFromEnv, promptFor, requestPicture } from './origin-dream-art.mjs';
+import { painterFromEnv, loadPrompt, requestPicture, PROMPT_FILE } from './origin-dream-art.mjs';
 
 const OUT = fileURLToPath(new URL('./fixtures/openrouter/image-capture.json', import.meta.url));
 
 // A two-sentence dream of our own, at the page's widest shape.
-const DREAM = { panels: [{ narration: 'I rolled down a hill of warm sand.' }, { narration: 'At the bottom a small lamp was waiting.' }], scene: ['dunes', 'lamp'] };
-const ASPECT = '21:9';
+export const DREAM = { panels: [{ narration: 'I rolled down a hill of warm sand.' }, { narration: 'At the bottom a small lamp was waiting.' }], scene: ['dunes', 'lamp'] };
+export const ASPECT = '21:9';
 
 // The answer as it came, but for the bytes, or its first 500 characters when it is not JSON; the
 // contract test is what refuses one the route cannot use.
 export async function captureImage(base, key, painter) {
   const started = Date.now();
-  const res = await requestPicture({ base, key, painter, prompt: promptFor(DREAM), aspect: ASPECT });
+  const res = await requestPicture({ base, key, painter, prompt: loadPrompt(PROMPT_FILE).fill(DREAM, ASPECT), aspect: ASPECT });
   const text = await res.text();
   const record = { date: new Date().toISOString().slice(0, 10), model: painter.model, aspect: ASPECT, status: res.status, ms: Date.now() - started, provider: res.headers.get('x-provider-name'), generation: res.headers.get('x-generation-id') };
   try {

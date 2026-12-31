@@ -8,11 +8,11 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import path from 'node:path';
-import { PAGE_CONTRACT, DEFAULT_PAINTER_MODEL, ASPECTS, AS_ASKED, MAX_PANELS, MAX_SCENE, GAP_MS, FUSE_PER_HOUR, PAINT_MS, PAINTERS, painterFromEnv, painterFor, pickable, pickPainter, nearShape, createArtGuard, readPicture } from './origin-dream-art.mjs';
+import { PAGE_CONTRACT, DEFAULT_PAINTER_MODEL, ASPECTS, AS_ASKED, MAX_PANELS, MAX_SCENE, GAP_MS, FUSE_PER_HOUR, PAINT_MS, PAINTERS, PROMPT_FILE, PROMPT_VERSION, loadPrompt, painterFromEnv, painterFor, pickable, pickPainter, nearShape, createArtGuard, readPicture } from './origin-dream-art.mjs';
 import { use } from './origin-use.mjs';
 import { createOriginServer } from './origin-server.mjs';
 import { PRIVACY } from './origin-brain.mjs';
-import { captureImage } from './openrouter-image-capture.mjs';
+import { captureImage, DREAM, ASPECT } from './openrouter-image-capture.mjs';
 
 const PAGE = fs.readFileSync(fileURLToPath(new URL('../app/v3/dream-stage.js', import.meta.url)), 'utf8');
 const CAPTURE = fileURLToPath(new URL('./fixtures/openrouter/image-capture.json', import.meta.url));
@@ -105,6 +105,7 @@ test('the capture asks as the route asks and records what the pin reads, with th
   assertRouteReads(record);
   assert.deepEqual([record.provider, record.generation, record.answer.data[0].b64_json, record.answer.data[0].b64_length], ['Google Vertex', 'gen-1', B64.repeat(3).slice(0, 64), B64.length * 3]);
   assert.deepEqual([or.seen[0].path, or.seen[0].headers.authorization, or.seen[0].body.model], ['/api/v1/images', 'Bearer test-key', DEFAULT_PAINTER_MODEL]);
+  assert.equal(or.seen[0].body.prompt, loadPrompt(PROMPT_FILE).fill(DREAM, ASPECT));
   // An answer the route could not use fails the pin: no picture, or not a 200.
   assert.throws(() => assertRouteReads({ ...record, answer: { data: [{ url: 'https://example.com/p.png' }] } }), /no picture/);
   assert.throws(() => assertRouteReads({ ...record, status: 402 }));
@@ -179,8 +180,67 @@ test('a dream is painted on the Images API with no training or retention, and an
   // The log line has the picture's numbers and none of the dream's words.
   assert.ok(await until(() => logged().length));
   const [line] = logged();
-  assert.deepEqual([line.art, line.aspect, line.panels, line.up, line.cost], [DEFAULT_PAINTER_MODEL, '21:9', 2, 200, 0.067]);
+  assert.deepEqual([line.art, line.aspect, line.panels, line.prompt, line.up, line.cost], [DEFAULT_PAINTER_MODEL, '21:9', 2, PROMPT_VERSION, 200, 0.067]);
   assert.ok(!/milk|lamp|shore/.test(JSON.stringify(line)));
+});
+
+const dreamOf = (count, scene = []) => ({ panels: Array.from({ length: count }, (_, i) => ({ narration: `Dream part ${i + 1}.` })), scene });
+function promptFile(t, text) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dream-prompt-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'words.txt');
+  if (text !== undefined) fs.writeFileSync(file, text);
+  return file;
+}
+
+test('the shipped prompt file is used, and shows every sentence of 1 to 6, with and without scene words, with no brace left', () => {
+  const prompt = loadPrompt(PROMPT_FILE);
+  assert.equal(prompt.version, PROMPT_VERSION);
+  for (let count = 1; count <= MAX_PANELS; count++) {
+    for (const scene of [[], ['sea', 'lamp']]) {
+      const dream = dreamOf(count, scene);
+      const words = prompt.fill(dream, '9:16');
+      for (const shown of [...dream.panels.map((p) => p.narration), scene.join(', ')]) assert.ok(words.includes(shown), `${count}: ${shown}`);
+      assert.ok(!/[{}]/.test(words), words);
+    }
+  }
+});
+
+test('every slot is filled in one pass, and a line with an empty slot is left out', (t) => {
+  const slots = [1, 2, 3, 4, 5, 6].map((n) => `${n}: {sentence_${n}}`).join('\n');
+  const { fill } = loadPrompt(promptFile(t, `{count} in {shape}\n\n{sentences}\nSetting: {scene_words}\n${slots}\nThe end`));
+  const panels = [{ narration: 'I met {sentence_2} and $&.' }, { narration: 'A {lamp' }];
+  assert.equal(fill({ panels, scene: ['sea', '{count}'] }, '1:1'), '2 in 1:1\n\n(1) I met {sentence_2} and $&. (2) A {lamp\nSetting: sea, {count}\n1: I met {sentence_2} and $&.\n2: A {lamp\nThe end');
+  assert.equal(fill({ panels, scene: [] }, '1:1'), '2 in 1:1\n\n(1) I met {sentence_2} and $&. (2) A {lamp\n1: I met {sentence_2} and $&.\n2: A {lamp\nThe end');
+});
+
+test('a prompt file that cannot be used gives version 1, and the log names the fault without its words', (t) => {
+  t.mock.method(console, 'error', () => {});
+  const faults = [
+    [undefined, 'is missing or unreadable'],
+    [' \n', 'is empty'],
+    ['{sentences}'.padEnd(4001, 'moth'), 'is over 4000 characters'],
+    ['{sentences} {moth}', 'has an unknown slot'],
+    ['{sentences} moth}', 'has a stray brace'],
+    ['moth {sentence_1}\n{sentence_2}', "can't show every sentence when a dream has 3 and no scene words"],
+    ['moth {scene_words} {sentences}', "can't show every sentence when a dream has 1 and no scene words"],
+  ];
+  for (const [text, fault] of faults) {
+    const { version, hash, fill } = loadPrompt(promptFile(t, text));
+    assert.deepEqual([version, hash.length], [1, 8]);
+    assert.equal(fill(ASK.script, '21:9'), 'A soft, dreamlike painting of one wide scene, read left to right, one part per sentence: (1) I floated over a sea of milk. (2) A lamp waited on the shore. Setting: sea, lamp. No words or letters.');
+    assert.equal(console.error.mock.calls.at(-1).arguments[0], `dream prompt: version 1 is used, because words.txt ${fault}`);
+  }
+  assert.equal(loadPrompt(promptFile(t, '{sentences}'.padEnd(4000, 'moth'))).version, PROMPT_VERSION);
+});
+
+test("the route paints with the prompt the server started with, and the log line names its version and hash", async (t) => {
+  const or = await fakeOpenRouter(t, paints());
+  const port = await origin(t, or.base, { prompt: loadPrompt(promptFile(t, 'moth {shape} {sentences}')) });
+  await call(port);
+  assert.equal(or.seen[0].body.prompt, 'moth 21:9 (1) I floated over a sea of milk. (2) A lamp waited on the shore.');
+  assert.ok(await until(() => logged().length));
+  assert.deepEqual([logged()[0].prompt, logged()[0].promptHash], [PROMPT_VERSION, '3a748f11']);
 });
 
 test('the route and the config get the painter from one function, asked on every call', async (t) => {
