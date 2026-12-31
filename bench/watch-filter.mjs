@@ -1,6 +1,6 @@
 // The watch filter: Sprout's play data from the phone, cut down to what Pace may read.
 //
-// It reads a raw folder (walk files from ?imulog=1, soul snapshots, journal rows) and writes JSONL
+// It reads a raw folder (walk recordings, soul snapshots, journal rows) and writes JSONL
 // into an output folder that is mounted read-only into Pace's seat. It is the boundary for that
 // seat: every string it writes is a word from the tables below, never one copied from its input,
 // and every number is checked against a range. Anything else is dropped and counted.
@@ -11,12 +11,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-// Every table below, and the key list, was read from these five files at this commit of the fork. A code
+// Every table below, and the key list, was read from these six files at this commit of the fork. A code
 // the page adds later comes out as `other`, and a key it adds later is counted as unlisted, so a rise in
-// either says the tables need a look. A test fails when any of the five differs at HEAD; the tables and the
+// either says the tables need a look. A test fails when any of the six differs at HEAD; the tables and the
 // key list are then read again and FROM moves for all of them at once.
-export const FROM = 'b764888f';
-export const FROM_FILES = ['app/v3/next.html', 'app/v3/soul.js', 'app/v3/prompts.js', 'app/getup-agent.js', 'policies/index.json'];
+export const FROM = 'c0e05d00';
+export const FROM_FILES = ['app/v3/next.html', 'app/v3/visual-memory.js', 'app/v3/soul.js', 'app/v3/prompts.js', 'app/getup-agent.js', 'policies/index.json'];
 
 export const KEEP_DAYS = 14; // raw files older than this are deleted
 const SAME_LOAD_MS = 2000; // walk files whose page loads are this close came from one load
@@ -69,8 +69,8 @@ export const STOCK_WALKS = new Map([
 // journal row comes out `custom_walk`.
 export const PACE_WALKS = new Map();
 
-// Why a walk ended: the walk file's end_why and the walk rows' why (next.html:12045, :12063, :12229-12237,
-// :12377, :12451, :12553, :12655, :12796-12806, and the controllers' abort codes in app/*.js).
+// Why a walk ended: the walk file's end_why and the walk rows' why (next.html:12047, :12065, :12253-12261,
+// :12401, :12475, :12577, :12679, :12820-12830, and the controllers' abort codes in app/*.js).
 export const END_WHY = {
   from: FROM,
   words: same(
@@ -80,7 +80,7 @@ export const END_WHY = {
     'gravity_sign_unmeasured',
   ),
 };
-// Why a saved walk fell back to stock (next.html:12510-12514).
+// Why a saved walk fell back to stock (next.html:12534-12538).
 export const FALLBACK_WHY = {
   from: FROM,
   words: same('bad_marker', 'missing', 'no_gyro', 'timeout', 'load_failed', 'invalid', 'wrong_body', 'error'),
@@ -100,7 +100,7 @@ const POST = same('up', 'screen_up', 'screen_down', 'side', 'slant', 'unknown', 
 const FAMILIES = ['tone', 'spin', 'shake', 'move', 'bright', 'dark'];
 const family = oneOf('', ...FAMILIES);
 
-// The page's keyword lists for a ladder step, in its order (rungProvable, next.html:13365-13376). The first
+// The page's keyword lists for a ladder step, in its order (rungProvable, next.html:13389-13400). The first
 // six give the family; the seventh (colour) has no sensor, so it, like no match, gives "".
 export const STEP_KEYWORDS = [
   ['sing', 'song', 'note', 'melody', 'tune', 'hum', 'harmon'],
@@ -163,7 +163,7 @@ function walkName(row) {
   return STOCK_WALKS.get(sha) ?? 'other';
 }
 
-// Walk files (_imuEnd, next.html:12150-12169).
+// Walk files (_imuJson, next.html:12161-12174).
 const IMU_FIELDS = ['t_s', 'ax', 'ay', 'az', 'rate_alpha', 'rate_beta', 'rate_gamma', 'ori_alpha', 'ori_beta', 'ori_gamma'];
 const POSE_FIELDS = ['t_s', 'l', 'r', 'send_ok'];
 const pageMs = num(0, 1e10);
@@ -183,9 +183,9 @@ const HEADER_KEYS = ['format', 'walk', 'gait', 'end_why', 'gain', 'wheels', 'cal
 // is counted, never named. Journal rows have no list yet.
 export const KEY_LIST = {
   walk_header: {
-    app: 'app/v3/next.html:12154', units: 'app/v3/next.html:12155', gravity_included: 'app/v3/next.html:12156',
-    axes: 'app/v3/next.html:12156', imu_fields: 'app/v3/next.html:12157', pose_fields: 'app/v3/next.html:12158',
-    body_id: 'app/v3/next.html:12159', post_walk: 'app/v3/next.html:12160',
+    app: 'app/v3/next.html:12164', units: 'app/v3/next.html:12165', gravity_included: 'app/v3/next.html:12166',
+    axes: 'app/v3/next.html:12166', imu_fields: 'app/v3/next.html:12167', pose_fields: 'app/v3/next.html:12168',
+    body_id: 'app/v3/next.html:12169', post_walk: 'app/v3/next.html:12170',
   },
   snapshot: {
     meta: 'app/v3/soul.js:884', persona: 'app/v3/soul.js:888', dream: 'app/v3/soul.js:889', harness: 'app/v3/soul.js:891',
@@ -195,10 +195,10 @@ export const KEY_LIST = {
   },
   snapshot_goals: {
     call: 'app/v3/soul.js:259', nextTry: 'app/v3/soul.js:259', owner: 'app/v3/soul.js:259', selfName: 'app/v3/soul.js:259',
-    replyLanguage: 'app/v3/soul.js:260', inputLanguage: 'app/v3/soul.js:260', active: 'app/v3/next.html:11320',
-    lastLived: 'app/v3/next.html:13438', pendingReached: 'app/v3/next.html:13439',
+    replyLanguage: 'app/v3/soul.js:260', inputLanguage: 'app/v3/soul.js:260', active: 'app/v3/next.html:11322',
+    lastLived: 'app/v3/next.html:13462', pendingReached: 'app/v3/next.html:13463',
   },
-  snapshot_ladder: { ch: 'app/v3/next.html:13412' },
+  snapshot_ladder: { ch: 'app/v3/next.html:13436' },
   snapshot_fun: { t: 'app/v3/soul.js:686' },
 };
 
@@ -287,7 +287,7 @@ function walkRow(doc, counts) {
       else cal[to] = v;
     }
     dropKeys(counts, 'walk_cal', h.cal, CAL.map(([from]) => from));
-  } else drop('cal'); // the page always writes one (calNow(), next.html:12127)
+  } else drop('cal'); // the page always writes one (calNow(), next.html:12134)
   // Keys the filter does not read, in the header and beside it.
   dropKeys(counts, 'walk_header', h, HEADER_KEYS, KEY_LIST.walk_header);
   dropKeys(counts, 'walk', doc, ['header', 'imu', 'pose']);
@@ -319,7 +319,7 @@ function snapshotRow(doc, counts) {
   if (isObj(ladder)) {
     dropKeys(counts, 'snapshot_ladder', ladder, ['for', 'rungs'], KEY_LIST.snapshot_ladder);
     // As the page does it: each step's family from the keyword lists, and for a done step, a family means
-    // a sensor passed (next.html:13421-13423). The page keeps at most 3.
+    // a sensor passed (next.html:13445-13447). The page keeps at most 3.
     if (!Array.isArray(ladder.rungs)) drop('rungs');
     for (const r of Array.isArray(ladder.rungs) ? ladder.rungs : []) {
       if (typeof r?.step !== 'string' || typeof r.done !== 'boolean') { drop('rungs'); continue; }
@@ -327,7 +327,7 @@ function snapshotRow(doc, counts) {
       const fam = stepFamily(r.step);
       row.steps.push(r.done ? { family: fam, done: 1, proof: fam ? 'sensor' : 'claim' } : { family: fam, done: 0 });
     }
-    // The plan's want by exact match (next.html:13426). The page keeps four wants, but an imported soul is
+    // The plan's want by exact match (next.html:13450). The page keeps four wants, but an imported soul is
     // taken whole (soul.js:872).
     const wi = Array.isArray(g.wants) ? num(-1, 3)(g.wants.indexOf(ladder.for)) : undefined;
     if (wi === undefined) drop('wants');
@@ -347,7 +347,7 @@ function snapshotRow(doc, counts) {
 }
 
 // What a parsed raw file is. Anything that is not exactly one of these is an unknown file.
-function classify(doc) {
+export function classify(doc) {
   const h = isObj(doc) && isObj(doc.header) && doc.header.format === 'growbot-imulog-1' ? doc.header : null;
   if (h && (h.gait === 'act' || h.gait === 'still')) return h.gait;
   if (h && isObj(h.anchor) && finite(h.anchor.wall_ms) && pageMs(h.anchor.perf_ms) !== undefined) return 'walk';
@@ -377,13 +377,13 @@ export function filterAll(docs, state = { loads: [], frozen: [] }, old = new Set
   };
   const loads = [...state.loads];
   const frozen = new Set(state.frozen);
-  const walks = [];
+  const arrived = new Map(); // the walk files by walk number and start: one sent twice is one walk
   const timed = []; // [wall ms, row, its doc], for snapshots and journal rows
   for (const doc of docs) {
     const kind = classify(doc);
     if (kind === 'act' || kind === 'still') { counts.refused[kind]++; continue; }
     counts.files[kind]++;
-    if (kind === 'walk') walks.push(doc);
+    if (kind === 'walk') arrived.set(`${doc.header.walk} ${doc.header.anchor.wall_ms}`, doc);
     if (kind === 'snapshot') timed.push([doc.t, snapshotRow(doc, counts), doc]);
     if (kind !== 'journal') continue;
     for (const row of doc) {
@@ -399,6 +399,7 @@ export function filterAll(docs, state = { loads: [], frozen: [] }, old = new Set
     }
   }
 
+  const walks = [...arrived.values()];
   const loadOf = (doc) => doc.header.anchor.wall_ms - doc.header.anchor.perf_ms;
   const findLoad = (ms) => loads.findIndex((l) => Math.abs(l - ms) <= SAME_LOAD_MS);
   for (const ms of walks.map(loadOf).sort((a, b) => a - b)) if (findLoad(ms) < 0) loads.push(ms);

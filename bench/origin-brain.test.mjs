@@ -90,11 +90,11 @@ const PATTERNS = [
   /out_of_credits|rate_limited|model_too_pricey|model_required|daily_limit|house_quota_exhausted|metering_unavailable|route_unverifiable|wall_cap/, // gate words, next.html:7726
   /out_of_credits|rate_limited|model_too_pricey|daily_limit|house_quota_exhausted|metering_unavailable/, // no blind retry, :7840
   /reasoning is mandatory|cannot be disabled/i, // :7833, :7899
-  /\b429\b/, // eases off 15 s, :13297
-  /free-models-per-day/, // :13272
-  /model_too_pricey/, // removes the brain pick, :13266
-  /wall_cap/, // :13275
-  /\bHTTP 403\b.*key limit exceeded/i, // :13278
+  /\b429\b/, // eases off 15 s, :13321
+  /free-models-per-day/, // :13296
+  /model_too_pricey/, // removes the brain pick, :13290
+  /wall_cap/, // :13299
+  /\bHTTP 403\b.*key limit exceeded/i, // :13302
   /^HTTP (404|400|502|503)/, // blind retry on a picture turn, :7839
 ];
 
@@ -263,7 +263,7 @@ test('a refused call that carries a sound clip is a plain-text 503, so the page 
     assert.match(res.headers['content-type'], /^text\/plain/, why);
     assert.throws(() => JSON.parse(res.text), why); // the page's r.json() fails: a strike, and a listen row with skip "err"
   }
-  // A refused picture turn (next.html:12909) stays brain_refused, so the page asks again without it.
+  // A refused picture turn (next.html:12933) stays brain_refused, so the page asks again without it.
   const picture = { ...EAR, messages: [{ role: 'user', content: [{ type: 'text', text: 'What is this?' }, { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,AA' } }] }] };
   // A busy or failing ear clears on its own. As JSON it gives an empty name and no strike
   // (next.html:8732), so two of them do not turn the ear off until the page reloads (:8714).

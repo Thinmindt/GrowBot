@@ -1,12 +1,12 @@
 # app: browser code from growbot.dev (read-only)
 
-A copy of browser code that growbot.dev serves, taken on 2026-12-01 from commit `479ddaab` of the private GrowBot repo (build `5JmzhCaJ7ask`), the build deployed and live that day. 62 of the 67 files copied here match growbot.dev byte for byte. The other five are listed under "Edited comments" below. It is here so you can read how the app works and borrow pieces of it. Paths match the site: `app/v3/visual-memory.js` is [growbot.dev/v3/visual-memory.js](https://growbot.dev/v3/visual-memory.js).
+A copy of browser code that growbot.dev serves, taken on 2026-12-01 from commit `479ddaab` of the private GrowBot repo (build `5JmzhCaJ7ask`), the build deployed and live that day. 61 of the 67 files copied here match growbot.dev byte for byte. The other six are listed under "Edited comments" and "Edited code" below. It is here so you can read how the app works and borrow pieces of it. Paths match the site: `app/v3/visual-memory.js` is [growbot.dev/v3/visual-memory.js](https://growbot.dev/v3/visual-memory.js).
 
 Testers' names, session ids, device ids and internal paths were taken out of the comments on the live site itself on 2026-10-13. No code logic changed.
 
 ## Edited comments
 
-Newer comments in five files named testers or pointed at internal notes. In this copy I swapped only that comment text for "a tester", "another tester", "a Discord user", "internal notes", "the safety notes" or "the brand reference". No code changed, so these five files differ from growbot.dev in those comment lines only.
+Newer comments in five files named testers or pointed at internal notes. In this copy I swapped only that comment text for "a tester", "another tester", "a Discord user", "internal notes", "the safety notes" or "the brand reference". These five files differ from growbot.dev in those comment lines only, apart from `v3/next.html` ("Edited code").
 
 | file | sha256 of the growbot.dev original | lines | what was taken out |
 |---|---|---|---|
@@ -16,6 +16,13 @@ Newer comments in five files named testers or pointed at internal notes. In this
 | `v3/soul.js` | `48d6ae3e42583585c869427c2407435f51453f0af1bebaf74ef1763cacf3c79f` | 53 | an internal file path |
 | `v3/bodyvoice.js` | `f7736058e7198ac2f6451e09f9d76117bff08d8ae1141b31e65608e953754a12` | 3, 4 | internal file paths |
 | `gb-attr.js` | `fe14b45ccc42bee39cc2931807058425efd18171cd25ccd4011358d9e0f69b04` | 17 | an internal file path |
+
+## Edited code
+
+This fork's own changes, for the page its creature origin serves ([bench/README.md](../bench/README.md)). A new copy from growbot.dev undoes them, and tests in `bench/` then fail.
+
+- `v3/next.html`: the settings screen's dream painter row; walk recordings sent to the origin, with a line about them in the cloud notes text.
+- `v3/visual-memory.js`: picture compares follow the origin's config when the address names no model.
 
 ## Changes since the 2026-11-27 copy
 

@@ -10304,10 +10304,12 @@ function ensureBrainPanel(){ if(_brainPanel) return;
       eraseSet(okAll?"done":"failed");
     });
   }
+  function _walkNote(){ if(!(orCfg&&orCfg.walklog)) return "";   // the fork's own (growbot-72)
+    return logOn()?" the full recording of each walk stays on the computer that serves this page for 14 days, and delete does not reach it.":" walks are not recorded either. a recording already made stays on the computer that serves this page for 14 days, and delete does not reach it."; }
   function bpDataStat(){
     var _es=eraseView();   // 0923: read ONCE at the top, see the twin in v2
  var el=$("bpDataStat"), bt=$("bpDataBtn"); if(!el||!bt) return; var on=logOn();
-    el.textContent=on?"a de-identified diary and movement notes live in the cloud so GrowBot can learn. no images, no audio, and your words are stored as a scrambled code, not the words themselves. its own replies are kept as written, so a little of what you said can echo back in them. delete erases every cloud copy of that diary and stops keeping new ones.":"cloud notes are OFF. the diary and movement notes are not sent."+(_es==="erasing"?" erasing the cloud copies now...":_es==="unconfirmed"?" the erase did not finish - use the button to run it again.":_es==="failed"?" the cloud copies were NOT erased - use the button to try again.":_es==="done"?" the cloud copies were erased.":"")+" one thing still goes: a short checkpoint when he dreams, so he can be brought back.";   /* 0923: the old sentence said "nothing about this creature is stored in the cloud", which flushLog(reason==="dream") has never honoured — dream checkpoints upload with logging off, deliberately, and that exception is an open decision. Naming it is not the fix; it is what makes the copy true while the decision is open. */
+    el.textContent=on?"a de-identified diary and movement notes live in the cloud so GrowBot can learn. no images, no audio, and your words are stored as a scrambled code, not the words themselves. its own replies are kept as written, so a little of what you said can echo back in them. delete erases every cloud copy of that diary and stops keeping new ones.":"cloud notes are OFF. the diary and movement notes are not sent."+(_es==="erasing"?" erasing the cloud copies now...":_es==="unconfirmed"?" the erase did not finish - use the button to run it again.":_es==="failed"?" the cloud copies were NOT erased - use the button to try again.":_es==="done"?" the cloud copies were erased.":"")+" one thing still goes: a short checkpoint when he dreams, so he can be brought back."; el.textContent+=_walkNote();   /* 0923: the old sentence said "nothing about this creature is stored in the cloud", which flushLog(reason==="dream") has never honoured — dream checkpoints upload with logging off, deliberately, and that exception is an open decision. Naming it is not the fix; it is what makes the copy true while the decision is open. */
 
     /* 0923: see the twin in v2. After a FAILED erase this offered to turn sharing back ON, which
        is the opposite of what the person asked for, and my own failure toast pointed at it. */
@@ -10322,7 +10324,7 @@ function ensureBrainPanel(){ if(_brainPanel) return;
        Resuming is safe: the deletes are by sid and idempotent, and sharing stays off throughout. */
     if(!logOn()&&(_es==="failed"||_es==="unconfirmed")){ toast("erasing cloud copies..."); _bpWipe(); return; }
     if(logOn()){
-      if(!confirm("delete every cloud copy of this creature's diary and movement notes, and stop keeping new ones?")) return;
+      if(!confirm("delete every cloud copy of this creature's diary and movement notes, and stop keeping new ones?"+_walkNote())) return;
       try{ localStorage.setItem("gb_next_log","0"); localStorage.setItem("pb2_journal","0"); }catch(e){}   // opt-outs FIRST so no flush races the delete
       /* 0923: both deletes are AWAITED and the person is told what actually happened. Before this
          the requests were fired, their errors swallowed by an empty catch, and success printed
@@ -12116,15 +12118,20 @@ function loadGait(ref){ var _p=_gaitCache[ref];
    selection bias — crashed and aborted walks are the distribution's tails). ZERO server
    involvement; no user/creature ids. NOT persisted — reload disarms (the safe direction).
    Thermal: no new sensor subscriptions (the policy already reads this IMU) — the add is ~zero. */
+/* The fork's own (growbot-72): an origin whose /api/config says `walklog` gets every walk and spin by itself, with nothing
+   in the address. _imuStart reads it at each walk, since the config lands after this line has run; ?imulog=0 or cloud
+   notes off records nothing there. Those files go to POST /api/walk (WALK-SEND, below) and not to a download. */
 var _IMULOG=(function(){ try{ var v=new URLSearchParams(location.search).get("imulog"); return (v==="1"||v==="act"||v==="still")?v:null; }catch(e){ return null; } })();   /* 0822 (Brit GO, JOBS P11 — a tester's sim2real): three modes. "1" = the original walk recorder, byte-for-byte behavior. "act" = arms at the FIRST free gesture and spans MANY gestures in one file (a 3-5 min gesture session, servo slew vs deadband); pose rows carry the COMMANDED keyframe schedule (send-time + cumulative ms offsets) because the chip interpolates an act() — different semantics from walk-mode's as-sent 30Hz stream, same fields. "still" = arms ~at load with no motion expected (2-5 min gyro-noise floor). act/still end by TAPPING the red square (bigger + tappable in these modes), at ring capacity ("cap", full first ~10min kept, no wraparound loss), or best-effort on pagehide; stopMotion ends mode "1" ONLY — a gesture's own stopMotion-at-entry must not kill a spanning capture. Format string unchanged ("growbot-imulog-1"); gait carries "act"/"still". */
 var _imuR=null, _imuWalkN=0, _imuWhy="", _IMU_CAP=36000, _IMU_W=11, _POSE_CAP=18000, _POSE_W=5;   // ~10min at 60Hz / 30Hz; _imuWhy = the true end reason, set at the walk_end sites just before stopMotion (K3 F1: end_why was dead data — every file said "stop")
-function _imuStart(gait,gain){ if(_IMULOG!=="1") return; _imuArm(gait,gain); }   // walk entries arm ONLY the walk mode — in act/still the walk lane's poses still tee into an already-armed capture (honest mixed data), but never start or label one
-function _imuArm(gait,gain){ if(!_IMULOG) return; if(_imuR){ try{ logEv("imulog_rearm_skip",{}); }catch(e){} return; }   // K3 F6: today unreachable (every walk entry runs stopMotion first) — if a future lane forgets, this says so instead of silently mislabeling a stale recording
+function _imuStart(gait,gain){ var home=!!(orCfg&&orCfg.walklog)&&_IMULOG!=="act"&&_IMULOG!=="still";
+  if(home){ if(!logOn()||new URLSearchParams(location.search).get("imulog")==="0") return; _IMULOG="1"; }
+  if(_IMULOG!=="1") return; _imuArm(gait,gain,home); }   // walk entries arm ONLY the walk mode — in act/still the walk lane's poses still tee into an already-armed capture (honest mixed data), but never start or label one
+function _imuArm(gait,gain,home){ if(!_IMULOG) return; if(_imuR){ try{ logEv("imulog_rearm_skip",{}); }catch(e){} return; }   // K3 F6: today unreachable (every walk entry runs stopMotion first) — if a future lane forgets, this says so instead of silently mislabeling a stale recording
   try{
   _imuWalkN++;
   _imuR={ imu:new Float32Array(_IMU_CAP*_IMU_W), iN:0, pose:new Float32Array(_POSE_CAP*_POSE_W), pN:0,
     walkN:_imuWalkN, anchorWall:Date.now(), anchorPerf:performance.now(),
-    gait:String(gait||""), gain:(gain!=null&&isFinite(+gain))?+gain:null, cal:calNow(), bodyId:(body&&body.id)||"", wheels:_wheels?1:0 };
+    gait:String(gait||""), gain:(gain!=null&&isFinite(+gain))?+gain:null, cal:calNow(), bodyId:(body&&body.id)||"", wheels:_wheels?1:0, home:home };
   var d=$("imuDot"); if(!d){ d=document.createElement("div"); d.id="imuDot";
     d.style.cssText="position:fixed;top:8px;right:8px;width:10px;height:10px;background:#ff5252;z-index:9999;pointer-events:none";   // deliberately SQUARE: brand law is square-pixel, radius 0 (growbot-brand-reference) — K3 expected a dot, the brand disagrees
     d.title="imu recording"; document.body.appendChild(d); }
@@ -12149,6 +12156,9 @@ function _imuPose(l,r0,ok,tMs,sent){ _legMark(l,r0,ok);
   p[i]=r.pN; p[i+1]=(tMs!=null&&isFinite(+tMs))?+tMs:performance.now(); p[i+2]=wl; p[i+3]=wr; p[i+4]=ok?1:0; r.pN++; }catch(e){} }   // tMs (0822, act lane): the COMMANDED keyframe start time — the walk lane passes nothing and keeps as-sent stamps
 function _imuEnd(why){ if(!_imuR) return; try{ var r=_imuR; _imuR=null;
   var d=$("imuDot"); if(d) d.style.display="none";
+  if(r.home) _imuQ.push({r:r,why:why,n:0,at:0}); else _imuSave(r,_imuJson(r,why));
+  }catch(e){ _imuR=null; } }
+function _imuJson(r,why){
   var take=function(buf,n,cap,w){ var out=[], count=Math.min(n,cap), start=(n>cap)?(n%cap):0;
     for(var k=0;k<count;k++){ var idx=((start+k)%cap)*w, row=[]; for(var q=0;q<w;q++) row.push(buf[idx+q]); out.push(row); } return out; };
   var doc={ header:{ format:"growbot-imulog-1", app:"v3/next.html", walk:r.walkN, end_why:String(why||""),
@@ -12161,12 +12171,26 @@ function _imuEnd(why){ if(!_imuR) return; try{ var r=_imuR; _imuR=null;
       anchor:{ wall_ms:r.anchorWall, perf_ms:r.anchorPerf },
       dropped_imu:Math.max(0,r.iN-_IMU_CAP), dropped_pose:Math.max(0,r.pN-_POSE_CAP) },
     imu:take(r.imu,r.iN,_IMU_CAP,_IMU_W), pose:take(r.pose,r.pN,_POSE_CAP,_POSE_W) };
-  var blob=new Blob([JSON.stringify(doc)],{type:"application/json"});
+  return JSON.stringify(doc); }
+function _imuSave(r,json){
+  var blob=new Blob([json],{type:"application/json"});
   var u=URL.createObjectURL(blob), a2=document.createElement("a");
   a2.href=u; a2.download=(r.gait==="act"?"imu-act-":r.gait==="still"?"imu-still-":"imu-walk-"+r.walkN+"-")+new Date(r.anchorWall).toISOString().replace(/[:.]/g,"-")+".json";   // mode in the FILENAME, not the header — the parser reads the header as a contract (gait:"act"/"still" is the in-band signal)
   document.body.appendChild(a2); a2.click(); a2.remove();
   setTimeout(function(){ try{ URL.revokeObjectURL(u); }catch(e){} },2000);   // 24/7 pages leak blobs otherwise
-  }catch(e){ _imuR=null; } }
+  }
+/*WALK-SEND{*/   // the fork's own (growbot-72): finished recordings, built and sent one at a time, and only while no walk, spin or stock get-up runs (_earSlice; it does not see ?getup=lab's)
+var _imuQ=[], _imuSending=false;
+function _imuPump(){ if(!logOn()) _imuQ=[];   // cloud notes turned off since the walk: nothing more leaves the phone
+  if(_imuSending||_earSlice()) return;
+  var i=_imuQ.findIndex(function(w){ return w.at<=Date.now(); }); if(i<0) return;
+  var q=_imuQ.splice(i,1)[0], json=_imuJson(q.r,q.why);
+  if(q.n===5){ _imuSave(q.r,json); return; }   // five tries, a minute apart: the download instead
+  _imuSending=true;
+  fetch("/api/walk",{method:"POST",body:json,signal:AbortSignal.timeout(30000)}).then(function(a){ if(!a.ok) throw new Error("HTTP "+a.status); })
+    .catch(function(){ q.n++; q.at=Date.now()+60000; _imuQ.push(q); }).then(function(){ _imuSending=false; }); }
+setInterval(_imuPump,2000);
+/*}WALK-SEND*/
 if(_IMULOG==="still") setTimeout(function(){ try{ _imuArm("still",null); }catch(e){} },800);   // 0822 P11: the gyro-noise-floor capture — arms shortly after load, IMU stream only (any motion that does run still tees honestly); ends by square-tap / cap / pagehide
 if(_IMULOG&&_IMULOG!=="1") window.addEventListener("pagehide",function(){ try{ _imuEnd("pagehide"); }catch(e){} });   // best-effort, same honest limit as walk mode's pagehide funnel: a suspending page may drop the programmatic click
 /* ---- WHEELS DRIVE LANE (0815): the walk verb on a differential-drive body. No policy, no gait —

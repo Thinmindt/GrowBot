@@ -25,8 +25,7 @@ const json = (status, body) => ({ status, json: body });
 const sha = (line) => crypto.createHash('sha256').update(line).digest('hex');
 
 // Written under another name, flushed to disk, then renamed: a reader never sees half a file.
-async function writeWhole(file, text) {
-  const tmp = file + '.tmp';
+export async function writeWhole(file, text, tmp = file + '.tmp') {
   const fh = await fsp.open(tmp, 'w');
   try {
     await fh.writeFile(text);
@@ -76,7 +75,7 @@ const parsedLines = (text) =>
   });
 
 // Other creatures' writes go on while this counts: a file renamed or removed meanwhile takes no room.
-async function folderBytes(dir) {
+export async function folderBytes(dir) {
   let total = 0;
   for (const entry of await unlessGone(fsp.readdir(dir, { withFileTypes: true }), [])) {
     const p = path.join(dir, entry.name);

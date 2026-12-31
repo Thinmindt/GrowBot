@@ -392,10 +392,10 @@ test('a state file that does not read as page loads stops the run and leaves the
 
 // ---- The tables ----
 
-test('the tables hold only [a-z0-9_] names and 16-hex shas, and the why tables name b764888f', () => {
+test('the tables hold only [a-z0-9_] names and 16-hex shas, and the why tables name c0e05d00', () => {
   const names = [...GAIT.values(), ...STOCK_WALKS.values(), ...PACE_WALKS.values()];
   for (const t of [END_WHY, FALLBACK_WHY, GETUP_WHY]) {
-    assert.equal(t.from, 'b764888f');
+    assert.equal(t.from, 'c0e05d00');
     names.push(...t.words.keys(), ...t.words.values());
   }
   for (const n of names) assert.match(n, /^[a-z0-9_]+$/);
@@ -413,7 +413,7 @@ test('each listed key is written at the line of the page it cites', () => {
   }
 });
 
-test('the five files the tables and the key list were read from are the same at HEAD as at FROM', () => {
+test('the six files the tables and the key list were read from are the same at HEAD as at FROM', () => {
   const hashes = (rev) => {
     const git = spawnSync('git', ['rev-parse', ...FROM_FILES.map((f) => `${rev}:${f}`)], { cwd: repo, encoding: 'utf8' });
     assert.equal(git.status, 0, git.stderr);
@@ -423,11 +423,11 @@ test('the five files the tables and the key list were read from are the same at 
 });
 
 test('a row whose name is outside the table\'s form comes out as other', () => {
-  const file = (gait, endWhy) => ({ header: { format: 'growbot-imulog-1', walk: 1, gait, end_why: endWhy, anchor: { wall_ms: 1e12, perf_ms: 10 } }, imu: [], pose: [] });
+  const file = (walk, gait, endWhy) => ({ header: { format: 'growbot-imulog-1', walk, gait, end_why: endWhy, anchor: { wall_ms: 1e12, perf_ms: 10 } }, imu: [], pose: [] });
   const { sessions } = filterAll([
-    file('Screen-Forward', 'DONE'),
+    file(1, 'Screen-Forward', 'DONE'),
     [{ t: 1e12, e: 'walk_end', sha: '1ad9c42e06a064f1zz' }], // a stock sha with more after it
-    file('x'.repeat(2000), 'motion_stale: sensors quiet for 3 s'),
+    file(2, 'x'.repeat(2000), 'motion_stale: sensors quiet for 3 s'),
     [{ t: 1e12, e: 'move_end', kind: 'walk', gait: 'official', sha: 'ED76C0AFAFC26B3D' }],
   ]);
   const rows = sessions.get(1);
@@ -437,7 +437,7 @@ test('a row whose name is outside the table\'s form comes out as other', () => {
 });
 
 test('the step keyword lists are the page\'s own, in its order', () => {
-  // As the page's family label reads them (_rungEv, next.html:13483-13485): every has(...) in rungProvable.
+  // As the page's family label reads them (_rungEv, next.html:13507-13509): every has(...) in rungProvable.
   const page = fs.readFileSync(path.join(here, '..', 'app', 'v3', 'next.html'), 'utf8');
   const src = page.slice(page.indexOf('function rungProvable('), page.indexOf('function ladderApply('));
   const lists = [...src.matchAll(/has\(([^)]*)\)/g)].map((m) => [...m[1].matchAll(/"([^"]*)"/g)].map((q) => q[1])).filter((l) => l.length);
