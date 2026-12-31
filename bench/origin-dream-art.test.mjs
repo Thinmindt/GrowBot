@@ -176,7 +176,7 @@ test('a dream is painted on the Images API with no training or retention, and an
   assert.deepEqual([sent.path, sent.headers.authorization, sent.headers['x-pb-device']], ['/api/v1/images', 'Bearer test-key', undefined]);
   const { prompt, ...rest } = sent.body;
   assert.deepEqual(rest, { model: DEFAULT_PAINTER_MODEL, aspect_ratio: '21:9', n: 1, response_format: 'b64_json', provider: PRIVACY }); // the brain's own block
-  for (const words of ['I floated over a sea of milk.', 'A lamp waited on the shore.', 'sea, lamp']) assert.ok(prompt.includes(words), words);
+  for (const words of ['I floated over a sea of milk.', 'A lamp waited on the shore.']) assert.ok(prompt.includes(words), words);
   // The log line has the picture's numbers and none of the dream's words.
   assert.ok(await until(() => logged().length));
   const [line] = logged();
@@ -200,7 +200,7 @@ test('the shipped prompt file is used, and shows every sentence of 1 to 6, with 
     for (const scene of [[], ['sea', 'lamp']]) {
       const dream = dreamOf(count, scene);
       const words = prompt.fill(dream, '9:16');
-      for (const shown of [...dream.panels.map((p) => p.narration), scene.join(', ')]) assert.ok(words.includes(shown), `${count}: ${shown}`);
+      for (const { narration } of dream.panels) assert.ok(words.includes(narration), `${count}: ${narration}`);
       assert.ok(!/[{}]/.test(words), words);
     }
   }
@@ -220,9 +220,9 @@ test('a prompt file that cannot be used gives version 1, and the log names the f
     [undefined, 'is missing or unreadable'],
     [' \n', 'is empty'],
     ['{sentences}'.padEnd(4001, 'moth'), 'is over 4000 characters'],
-    ['{sentences} {moth}', 'has an unknown slot'],
+    ['{sentences} {constructor}', 'has an unknown slot'],
     ['{sentences} moth}', 'has a stray brace'],
-    ['moth {sentence_1}\n{sentence_2}', "can't show every sentence when a dream has 3 and no scene words"],
+    ['moth {sentence_1}\n{sentence_2}\n{sentence_3}\n{sentence_4}\n{sentence_5}', "can't show every sentence when a dream has 6 and no scene words"],
     ['moth {scene_words} {sentences}', "can't show every sentence when a dream has 1 and no scene words"],
   ];
   for (const [text, fault] of faults) {
@@ -236,11 +236,13 @@ test('a prompt file that cannot be used gives version 1, and the log names the f
 
 test("the route paints with the prompt the server started with, and the log line names its version and hash", async (t) => {
   const or = await fakeOpenRouter(t, paints());
-  const port = await origin(t, or.base, { prompt: loadPrompt(promptFile(t, 'moth {shape} {sentences}')) });
+  const file = promptFile(t, 'moth {shape} {sentences}\n{scene_words}');
+  const port = await origin(t, or.base, { prompt: loadPrompt(file) });
+  fs.writeFileSync(file, 'later words {sentences}');
   await call(port);
-  assert.equal(or.seen[0].body.prompt, 'moth 21:9 (1) I floated over a sea of milk. (2) A lamp waited on the shore.');
+  assert.equal(or.seen[0].body.prompt, 'moth 21:9 (1) I floated over a sea of milk. (2) A lamp waited on the shore.\nsea, lamp');
   assert.ok(await until(() => logged().length));
-  assert.deepEqual([logged()[0].prompt, logged()[0].promptHash], [PROMPT_VERSION, '3a748f11']);
+  assert.deepEqual([logged()[0].prompt, logged()[0].promptHash], [PROMPT_VERSION, 'fbbeaab0']);
 });
 
 test('the route and the config get the painter from one function, asked on every call', async (t) => {
@@ -415,7 +417,6 @@ test('a person\'s own key, or a request not in the page\'s shape, is answered wi
     now += GAP_MS;
   }
   assert.equal(or.seen.length, 2);
-  assert.ok(!or.seen[0].body.prompt.includes('Setting'), 'no scene words, no setting');
 });
 
 test('a painter that fails, or answers with a link in place of the bytes or with no picture kind, is a bare tag, and the next dream still goes up', async (t) => {

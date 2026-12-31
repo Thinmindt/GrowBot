@@ -535,7 +535,8 @@ when the brain stops answering as it did.
 code and the journal key), the `target` on `/api/llm`, status, Host, Origin, milliseconds, for the
 brain and dream pictures OpenRouter's status as `up`, `hand: true` for a brain call on a model added
 by hand, for dream pictures the model as `art`, the
-shape, the number of sentences and the cost, and `cut: true` when the answer was cut off (the phone
+shape, the number of sentences, the prompt's version as `prompt` and its hash as `promptHash`, and the
+cost, and `cut: true` when the answer was cut off (the phone
 gave up, a stream broke); a request cut off before its answer began has status `null`. No other header
 values, no bodies and none of the dream's words.
 
