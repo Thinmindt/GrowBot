@@ -36,7 +36,7 @@ import { fileURLToPath } from 'node:url';
 import { createStore } from './origin-store.mjs';
 import { createWalks } from './origin-walks.mjs';
 import { callBrain, modelCatalog, OPENROUTER_BASE } from './origin-brain.mjs';
-import { dreamArt, painterFor, pickable, pickPainter, createArtGuard, PAINTERS, PICK } from './origin-dream-art.mjs';
+import { dreamArt, painterFor, pickable, pickPainter, createArtGuard, loadPrompt, PAINTERS, PICK, PROMPT_FILE } from './origin-dream-art.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -266,7 +266,7 @@ async function api(req, res, url, opts, note) {
   }
   if (p === '/api/dream-art') {
     const raw = (await readBody(req, CAPS.art)).toString('utf8');
-    return dreamArt(res, raw, req.headers, { choosePainter: opts.choosePainter, guard: opts.artGuard, base: opts.brainBase, key: opts.brainKey, note });
+    return dreamArt(res, raw, req.headers, { choosePainter: opts.choosePainter, prompt: opts.prompt, guard: opts.artGuard, base: opts.brainBase, key: opts.brainKey, note });
   }
   // The backup ears, fish voice, gallery, redeem, transfer, feedback and the rest: not here.
   return sendJson(res, 501, { error: 'not_here' });
@@ -276,7 +276,8 @@ async function api(req, res, url, opts, note) {
 // `painters` is the painter list as the server holds it, and a pick from the phone is checked against it
 // and written to `pickFile`; with none passed there is nothing to pick. `walks` (createWalks) keeps the walk
 // recordings; with none passed there is no route for them and the page records nothing.
-export function createOriginServer({ originUrl, appDir, thirdPartyDir, store, brainMap, brainBase, brainKey, whisperUrl, walks, choosePainter = () => ({ source: 'none' }), painters = {}, pickFile, artGuard = createArtGuard() }) {
+// `prompt` (loadPrompt) is the dream pictures' words, read once here from bench/origin-dream-prompt.txt.
+export function createOriginServer({ originUrl, appDir, thirdPartyDir, store, brainMap, brainBase, brainKey, whisperUrl, walks, choosePainter = () => ({ source: 'none' }), painters = {}, pickFile, prompt = loadPrompt(PROMPT_FILE), artGuard = createArtGuard() }) {
   const u = new URL(originUrl);
   const opts = {
     host: u.host,
@@ -292,6 +293,7 @@ export function createOriginServer({ originUrl, appDir, thirdPartyDir, store, br
     choosePainter,
     choices: pickable(painters),
     pickPainter: (slug) => pickPainter(painters, slug, pickFile),
+    prompt,
     artGuard,
     startedAt: Date.now(),
   };

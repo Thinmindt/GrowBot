@@ -3,15 +3,17 @@
  * OpenRouter's Images API with the operator's own key.
  *
  * The page asks for one picture per staged dream (app/v3/dream-stage.js, DreamHooks._paint) and
- * reads back a data URL. The prompt is built here from the dream's sentences and scene words, which
- * go to OpenRouter and the provider it routes to, never to the log. A runaway guard sits in front of
- * every call: one at a time, a gap between calls, and an hourly fuse that holds pictures off until
+ * reads back a data URL. The prompt is bench/origin-dream-prompt.txt, filled in here with the dream's
+ * sentences and scene words, which go to OpenRouter and the provider it routes to, never to the log. A
+ * runaway guard sits in front of every call: one at a time, a gap between calls, and an hourly fuse that holds pictures off until
  * the server restarts. The painter is the operator's pick from the painter list (on the computer or the
  * phone's settings screen), or with no pick the
  * one DREAM_ART_PAINTER names, if it is on the list. See bench/README.md, "Dream pictures" and "The painter dial".
  */
 
+import crypto from 'node:crypto';
 import fs from 'node:fs';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PRIVACY } from './origin-brain.mjs';
 
@@ -154,10 +156,75 @@ export function validAsk(ask) {
   );
 }
 
-export function promptFor({ panels, scene }) {
+// The prompt's words, and their version for the log: raise it with every change to the file. Version 1
+// is `promptV1`, the words before there was a file, used when the file can't be.
+export const PROMPT_FILE = fileURLToPath(new URL('./origin-dream-prompt.txt', import.meta.url));
+export const PROMPT_VERSION = 2;
+const PROMPT_MAX = 4000;
+
+export function promptV1({ panels, scene }) {
   const parts = panels.map((p, i) => `(${i + 1}) ${p.narration}`).join(' ');
   const setting = scene.length ? ` Setting: ${scene.join(', ')}.` : '';
   return `A soft, dreamlike painting of one wide scene, read left to right, one part per sentence: ${parts}${setting} No words or letters.`;
+}
+
+const SLOT = /\{([^{}]*)\}/g;
+
+// Every slot the file may use, with its words for one dream. A sentence the dream doesn't have is empty.
+function slotsFor({ panels, scene }, shape) {
+  const slots = {
+    sentences: panels.map((p, i) => `(${i + 1}) ${p.narration}`).join(' '),
+    count: String(panels.length),
+    scene_words: scene.join(', '),
+    shape,
+  };
+  for (let i = 0; i < MAX_PANELS; i++) slots[`sentence_${i + 1}`] = panels[i]?.narration ?? '';
+  return slots;
+}
+
+// Fills every slot in one pass, so braces in a dream's own words stay words. A line with an empty slot
+// is left out.
+function fillPrompt(text, script, shape) {
+  const slots = slotsFor(script, shape);
+  const kept = text.split('\n').filter((line) => [...line.matchAll(SLOT)].every(([, name]) => slots[name] !== ''));
+  return kept.map((line) => line.replace(SLOT, (_, name) => slots[name])).join('\n');
+}
+
+// Why the text can't be the prompt, or null. The last check fills it for every number of sentences the
+// page sends, with no scene words, since a line left out can take a sentence with it.
+function promptFault(text) {
+  if (!text.trim()) return 'is empty';
+  if (text.length > PROMPT_MAX) return `is over ${PROMPT_MAX} characters`;
+  const known = slotsFor({ panels: [], scene: [] });
+  if ([...text.matchAll(SLOT)].some(([, name]) => !Object.hasOwn(known, name))) return 'has an unknown slot';
+  if (/[{}]/.test(text.replace(SLOT, ''))) return 'has a stray brace';
+  for (let count = 1; count <= MAX_PANELS; count++) {
+    const panels = Array.from({ length: count }, (_, i) => ({ narration: `<<${i + 1}>>` }));
+    const filled = fillPrompt(text, { panels, scene: [] }, ASPECTS[0]);
+    if (!panels.every((p) => filled.includes(p.narration))) return `can't show every sentence when a dream has ${count} and no scene words`;
+  }
+  return null;
+}
+
+const shortHash = (text) => crypto.createHash('sha256').update(text).digest('hex').slice(0, 8);
+
+// The prompt from its file, read once when the server starts: `fill(script, shape)` gives the words for
+// one dream, `version` and `hash` name them in the log. A file that can't be used gives version 1, with
+// the reason on stderr and none of the file's words.
+export function loadPrompt(file) {
+  let text;
+  let fault;
+  try {
+    text = fs.readFileSync(file, 'utf8');
+  } catch {
+    fault = 'is missing or unreadable';
+  }
+  fault ??= promptFault(text);
+  if (fault) {
+    console.error(`dream prompt: version 1 is used, because ${path.basename(file)} ${fault}`);
+    return { version: 1, hash: shortHash(String(promptV1)), fill: promptV1 };
+  }
+  return { version: PROMPT_VERSION, hash: shortHash(text), fill: (script, shape) => fillPrompt(text, script, shape) };
 }
 
 // The Images API request: the painter's own shape and quality, the bytes inline, never a stored copy
@@ -195,14 +262,15 @@ function answer(res, status, body) {
 // Handles one POST /api/dream-art. Every error but one is a bare tag the page records as it is: a body
 // that is not JSON throws here and gets the server's generic 500. OpenRouter's wording never reaches
 // the page, since it can echo the prompt. `note` collects the log line's additions: the model, the
-// shape, the number of sentences, the guard's refusal, OpenRouter's status and the cost, never a word.
-export async function dreamArt(res, raw, headers, { choosePainter, guard, base, key, note }) {
+// shape, the number of sentences, the prompt's version and hash, the guard's refusal, OpenRouter's
+// status and the cost, never a word.
+export async function dreamArt(res, raw, headers, { choosePainter, prompt, guard, base, key, note }) {
   if (headers['x-openrouter-key'] !== undefined) return answer(res, 501, { error: 'no_own_key' });
   const ask = JSON.parse(raw);
   if (!validAsk(ask)) return answer(res, 400, { error: 'bad_request' });
   const chosen = choosePainter().painter;
   if (!chosen) return answer(res, 503, { error: 'art_off' });
-  Object.assign(note, { art: chosen.model, aspect: ask.aspectRatio, panels: ask.script.panels.length });
+  Object.assign(note, { art: chosen.model, aspect: ask.aspectRatio, panels: ask.script.panels.length, prompt: prompt.version, promptHash: prompt.hash });
   const refused = guard.take();
   if (refused) {
     note.refused = refused.tag; // both art_busy and art_soon are a 429
@@ -214,7 +282,7 @@ export async function dreamArt(res, raw, headers, { choosePainter, guard, base, 
   res.on('close', () => ctl.abort());
   const timer = setTimeout(() => ctl.abort(), PAINT_MS);
   try {
-    const up = await requestPicture({ base, key, painter: chosen, prompt: promptFor(ask.script), aspect: ask.aspectRatio, signal: ctl.signal });
+    const up = await requestPicture({ base, key, painter: chosen, prompt: prompt.fill(ask.script, ask.aspectRatio), aspect: ask.aspectRatio, signal: ctl.signal });
     note.up = up.status;
     if (up.status === 402) guard.hold('OpenRouter says the credits are gone');
     const picture = readPicture(await up.json()); // an answer with no picture ends as a miss with the rest
