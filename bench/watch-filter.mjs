@@ -9,14 +9,25 @@
 // Run: node bench/watch-filter.mjs <raw folder> <output folder>
 import fs from 'node:fs';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
-// Every table below, and the key list, was read from these six files at this commit of the fork. A code
-// the page adds later comes out as `other`, and a key it adds later is counted as unlisted, so a rise in
-// either says the tables need a look. A test fails when any of the six differs at HEAD; the tables and the
-// key list are then read again and FROM moves for all of them at once.
-export const FROM = 'c0e05d00';
-export const FROM_FILES = ['app/v3/next.html', 'app/v3/visual-memory.js', 'app/v3/soul.js', 'app/v3/prompts.js', 'app/getup-agent.js', 'policies/index.json'];
+// Every table below, and the key list, was read from these six files as they were at these git content ids
+// (`git rev-parse HEAD:<file>`). A code the page adds later comes out as `other`, and a key it adds later is
+// counted as unlisted, so a rise in either says the tables need a look. A test fails when any of the six
+// differs at HEAD; the tables and the key list are then read again, and only then do the ids move.
+export const FROM_FILES = {
+  'app/v3/next.html': '97492ec1384ce9d4b2778008555859affa52a170',
+  'app/v3/visual-memory.js': 'bc38c21cd448d68c70516ece10c3e3b9d75675ea',
+  'app/v3/soul.js': '588d66e485fd061b29e9f8fd9acdd2b0250cd118',
+  'app/v3/prompts.js': '6e14d303570cbf5381ce615bdafcee60551a3588',
+  'app/getup-agent.js': '70badf7266557d0fb1ddc5495d3f430bb858fa89',
+  'policies/index.json': '69e2a5c8858f121e6cd6119ba4461ec7010a7e8b',
+};
+// The label the rows carry for those ids. The `t` is no hex digit, so a label never reads as the commit id
+// older rows hold.
+export const tablesLabel = (files) => `t${createHash('sha256').update(Object.values(files).join()).digest('hex').slice(0, 8)}`;
+export const TABLES = tablesLabel(FROM_FILES);
 
 export const KEEP_DAYS = 14; // raw files older than this are deleted
 const SAME_LOAD_MS = 2000; // walk files whose page loads are this close came from one load
@@ -72,7 +83,7 @@ export const PACE_WALKS = new Map();
 // Why a walk ended: the walk file's end_why and the walk rows' why (next.html:12047, :12065, :12253-12261,
 // :12401, :12475, :12577, :12679, :12820-12830, and the controllers' abort codes in app/*.js).
 export const END_WHY = {
-  from: FROM,
+  from: TABLES,
   words: same(
     'done', 'stop', 'superseded', 'interrupted', 'tipped', 'grabbed', 'tilt_sensor_lost', 'no_look', 'step_error',
     'motion_stale', 'motion_no_event', 'motion_invalid_time', 'motion_future_time', 'motion_gravity_missing',
@@ -82,12 +93,12 @@ export const END_WHY = {
 };
 // Why a saved walk fell back to stock (next.html:12534-12538).
 export const FALLBACK_WHY = {
-  from: FROM,
+  from: TABLES,
   words: same('bad_marker', 'missing', 'no_gyro', 'timeout', 'load_failed', 'invalid', 'wrong_body', 'error'),
 };
 // Why a get-up ended (Fathom's get-up keep list, 2026-12-08). The word only, never the rest of the raw
 // why, which can hold an exception message (app/getup-agent.js:91-101).
-export const GETUP_WHY = { from: FROM, words: same('upright_held', 'not_upright', 'tipped_after_up', 'other') };
+export const GETUP_WHY = { from: TABLES, words: same('upright_held', 'not_upright', 'tipped_after_up', 'other') };
 export const getupWhy = Object.assign((v) => {
   if (v === 'hold_finished' || v === 'upright_held') return 'upright_held';
   if (typeof v === 'string' && v.startsWith('upright_not_confirmed_')) return 'not_upright';
@@ -177,10 +188,10 @@ const CAL = [['L_OFF', 'l_off'], ['R_OFF', 'r_off'], ['L_SIGN', 'l_sign'], ['R_S
 const calValue = num(-180, 180);
 const HEADER_KEYS = ['format', 'walk', 'gait', 'end_why', 'gain', 'wheels', 'cal', 'anchor', 'dropped_imu', 'dropped_pose'];
 
-// The keys the page writes that the filter drops, by the place they sit, each with the line at FROM that
-// writes it. Read from the page's code, never from files seen, so no word reaches this list from a raw
-// file. A dropped key is named in the summary only when it is exactly one of these at its place; any other
-// is counted, never named. Journal rows have no list yet.
+// The keys the page writes that the filter drops, by the place they sit, each with the line that writes
+// it, in FROM_FILES at their stored ids. Read from the page's code, never from files seen, so no word
+// reaches this list from a raw file. A dropped key is named in the summary only when it is exactly one of
+// these at its place; any other is counted, never named. Journal rows have no list yet.
 export const KEY_LIST = {
   walk_header: {
     app: 'app/v3/next.html:12164', units: 'app/v3/next.html:12165', gravity_included: 'app/v3/next.html:12166',
@@ -205,7 +216,7 @@ export const KEY_LIST = {
 // Every string the filter can write, for the test that its output holds nothing else.
 export function vocabulary() {
   const words = [
-    FROM, 'other', 'type', 't_s', 'session', 'walk', 'walk_files', 'walk_first', 'walk_last', 'walk_gaps',
+    TABLES, 'other', 'type', 't_s', 'session', 'walk', 'walk_files', 'walk_first', 'walk_last', 'walk_gaps',
     'gait', 'end_why', 'gain', 'wheels', 'cal', 'dropped_imu', 'dropped_pose', 'imu_fields', 'imu', 'pose_fields', 'pose',
     'snapshot', 'wi', 'steps', 'family', 'done', 'proof', 'sensor', 'claim', 'longing', 'fun',
     'summary', 'tables', 'sessions', 'files', 'journal', 'unknown', 'refused', 'act', 'still', 'rows', 'late_rows',
@@ -428,10 +439,10 @@ export function filterAll(docs, state = { loads: [], frozen: [] }, old = new Set
     const last = Math.max(0, ...nums);
     rows.sort((a, b) => a.t_s - b.t_s);
     // A gap is a walk number below the last one seen with no file: a walk that never arrived.
-    rows.unshift({ type: 'session', t_s: 0, session: n, tables: FROM, walk_files: walkRows.length, walk_first: Math.min(last, ...nums), walk_last: last, walk_gaps: last - nums.size });
+    rows.unshift({ type: 'session', t_s: 0, session: n, tables: TABLES, walk_files: walkRows.length, walk_first: Math.min(last, ...nums), walk_last: last, walk_gaps: last - nums.size });
   }
   counts.rows = [...sessions.values(), unanchored].reduce((n, rows) => n + rows.length, 0);
-  return { sessions, unanchored, state: { loads, frozen: [...frozen, ...lastRun].sort((a, b) => a - b) }, summary: { type: 'summary', tables: FROM, sessions: sessions.size, ...counts } };
+  return { sessions, unanchored, state: { loads, frozen: [...frozen, ...lastRun].sort((a, b) => a - b) }, summary: { type: 'summary', tables: TABLES, sessions: sessions.size, ...counts } };
 }
 
 // ---- I/O: the folders ----

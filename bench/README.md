@@ -196,7 +196,7 @@ What each row holds:
 
 | `type` | Fields |
 |---|---|
-| `session` | `session`, `tables` (the commit the tables were read from), `walk_files`, `walk_first`, `walk_last`, `walk_gaps` (walk numbers below the last with no file) |
+| `session` | `session`, `tables` (a label for the page files the tables were read from, below), `walk_files`, `walk_first`, `walk_last`, `walk_gaps` (walk numbers below the last with no file) |
 | `walk` | `walk` (its number in the load), `gait` (`forward`, `spin_left`, `spin_right`, `screen_backward`, else `other`; a saved walk is `forward`), `end_why`, `gain`, `wheels`, `cal`, `dropped_imu`, `dropped_pose`, `imu` and `pose` as rows of `imu_fields` and `pose_fields` |
 | `snapshot` | `wi` (which want the plan serves, by index, -1 if none), `steps` (`family` by the page's keyword lists, `done`, and for a done step `proof`: `sensor` or `claim`), `longing`, `fun` |
 | journal rows | `move_end`, `walk_start`, `walk_end`, `gait_abort`, `custom_walk_fallback`, `ladder_set`, `rung`, `rung_no`, `ladder_drop`, `goal_self`, `goal_swap`, `think` (`gd` only), `reflex_fire`, `recover_end`, `recover_auto_outcome`, each with the fields in `ROWS`. Every `dir` is folded to `fwd`, `back`, `left`, `right` or `""`; a walk's id is never written, only `walk` from its sha (a stock walk's name, else `custom_walk` or `other`) |
@@ -214,13 +214,21 @@ citing the line that writes it: the walk header's eight and the snapshot's at ea
 have no list yet, so all their dropped keys are unlisted. A rise in a place's unlisted count says the
 page writes a key nobody has decided on.
 
-The tables and the key list were read from commit `c0e05d00` of this fork (`tables` in the summary
-and on each session row), from six files (`FROM_FILES`), so a code the page adds later shows up as a
-rise in `other`. A test compares those files' git hashes at HEAD with their hashes at that commit and
-fails when any differs (`visual-memory.js` is on the list for its compare function, which picks the model
-that picture compares run on); the tables and the key list are then read again and the commit moves for all
-of them at once. The fork has no CI, so the test catches a change only when someone runs it; the pull
-request template asks for it on any change to `app/` or `policies/index.json`. The phone runs the
+The tables and the key list were read from six files, so a code the page adds later shows up as a rise in
+`other`. The script stores each file's git content id as it was then (`FROM_FILES`). A test compares those
+ids with the files at HEAD and names each file that differs (`visual-memory.js` is on the list for its
+compare function, which picks the model that picture compares run on). To see what changed in a file since,
+run `git diff <content id> HEAD:<file>`. Then read the tables and the key list again, and only after that
+store the new id, from `git rev-parse HEAD:<file>`.
+
+`tables`, in the summary and on each session row, is a short label worked out from the six ids: `t` and
+eight hex digits. It changes when any id does, so rows with the same label were made with tables read from
+the same files. Rows from before the label hold a commit id there instead, eight hex digits with no `t`:
+the lines already in `runs.jsonl`, and the sessions already written for the last time. Every other session
+is rewritten on each run, so it gets the label on the first one.
+
+The fork has no CI, so the test catches a change only when someone runs it; the pull request template asks
+for it on any change to `app/` or `policies/index.json`. The phone runs the
 deployed page, not this fork, so on the live feed the unlisted counts by place are the only sign that
 the page writes something new. A failed run prints only `watch filter failed`, since an error message
 can quote a raw file. Raw files are deleted last, after the session files, the state and the summary line are
