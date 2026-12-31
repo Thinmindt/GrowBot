@@ -330,10 +330,10 @@ async function start(t, more = {}) {
 }
 
 // A raw request, so every header (Host and Origin included) is what the test says.
-function request(port, { method = 'GET', path: p = '/', headers = {}, body } = {}) {
+function request(port, { method = 'GET', path: p = '/', headers = {}, body, signal } = {}) {
   return new Promise((resolve, reject) => {
     const sent = Object.fromEntries(Object.entries({ host: HOST, ...headers }).filter(([, v]) => v !== undefined));
-    const req = http.request({ host: '127.0.0.1', port, agent: false, method, path: p, headers: sent }, (res) => {
+    const req = http.request({ host: '127.0.0.1', port, agent: false, method, path: p, headers: sent, signal }, (res) => {
       let text = '';
       res.on('data', (c) => (text += c));
       res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, text }));
@@ -502,6 +502,20 @@ test('a whisper that fails or is not there is 503 JSON, never 429', async (t) =>
     const res = await request(port, write('POST', '/api/llm?target=groq-audio', 'x', { 'content-type': 'multipart/form-data; boundary=b' }));
     assert.deepEqual([res.status, res.text], [503, '{"error":"ear_down"}'], String(whisperUrl));
   }
+});
+
+test('hearing, the brain and dream pictures answer only a POST: a GET or HEAD is 501 with its body unread, and whisper gets no call', { timeout: 10000 }, async (t) => {
+  const whisper = await fakeWhisper(t, (res) => res.end('{}'));
+  const { port } = await start(t, { whisperUrl: whisper.url });
+  for (const p of ['/api/llm?target=groq-audio', '/api/llm?target=openrouter', '/api/llm-stream?target=openrouter', '/api/dream-art']) {
+    // The last promises a body and never sends it, so a server that reads the body first never answers. The
+    // signal then drops the request at the test's timeout, or the open server would keep the run going.
+    for (const [method, headers] of [['GET'], ['HEAD'], ['GET', { 'content-length': '5' }]]) {
+      const res = await request(port, { method, path: p, headers, signal: t.signal });
+      assert.deepEqual([res.status, res.text], [501, method === 'HEAD' ? '' : '{"error":"not_here"}'], `${method} ${p}`);
+    }
+  }
+  assert.equal(whisper.seen.length, 0);
 });
 
 // Sends a request and destroys it once `ready` says so, without waiting for an answer.
