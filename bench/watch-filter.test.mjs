@@ -7,7 +7,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
-  filterAll, runFilter, vocabulary, foldDir, FROM, FROM_FILES, KEY_LIST, GAIT, STOCK_WALKS, PACE_WALKS, END_WHY, FALLBACK_WHY, GETUP_WHY,
+  filterAll, runFilter, vocabulary, foldDir, FROM_FILES, TABLES, tablesLabel, KEY_LIST, GAIT, STOCK_WALKS, PACE_WALKS, END_WHY, FALLBACK_WHY, GETUP_WHY,
   STEP_KEYWORDS, KEEP_DAYS,
 } from './watch-filter.mjs';
 
@@ -25,7 +25,7 @@ test('positive control: the known-good fixtures give exactly the expected rows',
   const { sessions, unanchored, summary } = filterAll(fixtures());
   assert.deepEqual([...sessions.keys()], [1, 2]);
   assert.deepEqual(sessions.get(1), [
-    { type: 'session', t_s: 0, session: 1, tables: FROM, walk_files: 3, walk_first: 1, walk_last: 4, walk_gaps: 1 },
+    { type: 'session', t_s: 0, session: 1, tables: TABLES, walk_files: 3, walk_first: 1, walk_last: 4, walk_gaps: 1 },
     walkRow({ t_s: 12, walk: 1, gait: 'forward', gain: 0.99, cal: CAL,
       imu: [[12.001, 0.12, -9.71, 1.03, 0.5, -1.25, 3.5, 182.4, -84.2, 1.7], [12.018, 0.2, -9.68, 1.1, 0.75, -2, 4, 182.6, -84.1, 1.6]],
       pose: [[12.01, 96, 84, 1], [12.043, 99, 81, 0]] }),
@@ -60,7 +60,7 @@ test('positive control: the known-good fixtures give exactly the expected rows',
     { type: 'reflex_fire', t_s: 67, trig: 'tap', act: 'trill' },
   ]);
   assert.deepEqual(sessions.get(2), [
-    { type: 'session', t_s: 0, session: 2, tables: FROM, walk_files: 2, walk_first: 1, walk_last: 2, walk_gaps: 0 },
+    { type: 'session', t_s: 0, session: 2, tables: TABLES, walk_files: 2, walk_first: 1, walk_last: 2, walk_gaps: 0 },
     walkRow({ t_s: 5, walk: 1, gait: 'spin_left', imu: [[5.001, 0.3, -9.7, 0.9, 1, 2, -120, 200, -83, 2]], pose: [[5.002, 60, 60, 1]] }),
     // A walk saved from Try my walk: its file says screen_forward, like stock, so it comes out forward.
     walkRow({ t_s: 20, walk: 2, gait: 'forward', gain: 0.99, cal: CAL, imu: [[20.001, 0.1, -9.7, 1, 0, -1, 2, 181, -84, 1]], pose: [[20.002, 95, 85, 1]] }),
@@ -241,7 +241,7 @@ function summaryDocs() {
 test('the summary counts dropped rows, keys by place and values by field, by the table\'s kinds, else unknown, and refused files', () => {
   const { summary } = filterAll(summaryDocs());
   assert.deepEqual(summary, {
-    type: 'summary', tables: FROM, sessions: 1,
+    type: 'summary', tables: TABLES, sessions: 1,
     files: { walk: 1, snapshot: 1, journal: 1, unknown: 7 }, refused: { act: 1, still: 1 }, rows: 7, late_rows: 0,
     dropped_rows: { unknown: 1, rung: 1 },
     dropped_listed: { snapshot: { persona: 1 }, snapshot_goals: { owner: 1 } },
@@ -268,7 +268,7 @@ function oddDocs() {
 test('a kept file of an odd shape is dropped and counted, never thrown', () => {
   const { sessions, unanchored, summary } = filterAll(oddDocs());
   assert.deepEqual(sessions.get(1), [
-    { type: 'session', t_s: 0, session: 1, tables: FROM, walk_files: 1, walk_first: 0, walk_last: 0, walk_gaps: 0 },
+    { type: 'session', t_s: 0, session: 1, tables: TABLES, walk_files: 1, walk_first: 0, walk_last: 0, walk_gaps: 0 },
     { type: 'snapshot', t_s: 0.001, steps: [], fun: [] },
     { type: 'snapshot', t_s: 0.002, steps: [{ family: 'spin', done: 1, proof: 'sensor' }], fun: [], wi: -1 },
     { type: 'snapshot', t_s: 0.003, steps: [], fun: [] },
@@ -392,10 +392,10 @@ test('a state file that does not read as page loads stops the run and leaves the
 
 // ---- The tables ----
 
-test('the tables hold only [a-z0-9_] names and 16-hex shas, and the why tables name c0e05d00', () => {
+test('the tables hold only [a-z0-9_] names and 16-hex shas, and the why tables carry the label', () => {
   const names = [...GAIT.values(), ...STOCK_WALKS.values(), ...PACE_WALKS.values()];
   for (const t of [END_WHY, FALLBACK_WHY, GETUP_WHY]) {
-    assert.equal(t.from, 'c0e05d00');
+    assert.equal(t.from, TABLES);
     names.push(...t.words.keys(), ...t.words.values());
   }
   for (const n of names) assert.match(n, /^[a-z0-9_]+$/);
@@ -413,13 +413,17 @@ test('each listed key is written at the line of the page it cites', () => {
   }
 });
 
-test('the six files the tables and the key list were read from are the same at HEAD as at FROM', () => {
-  const hashes = (rev) => {
-    const git = spawnSync('git', ['rev-parse', ...FROM_FILES.map((f) => `${rev}:${f}`)], { cwd: repo, encoding: 'utf8' });
-    assert.equal(git.status, 0, git.stderr);
-    return Object.fromEntries(FROM_FILES.map((f, i) => [f, git.stdout.split('\n')[i]]));
-  };
-  assert.deepEqual(hashes('HEAD'), hashes(FROM));
+test('the six files the tables and the key list were read from have the stored content ids at HEAD', () => {
+  const files = Object.keys(FROM_FILES);
+  const git = spawnSync('git', ['rev-parse', ...files.map((f) => `HEAD:${f}`)], { cwd: repo, encoding: 'utf8' });
+  assert.equal(git.status, 0, git.stderr);
+  const ids = git.stdout.split('\n');
+  assert.deepEqual(Object.fromEntries(files.map((f, i) => [f, ids[i]])), FROM_FILES);
+});
+
+test('the label is a t and 8 hex digits, and changes when any one id does', () => {
+  assert.match(TABLES, /^t[0-9a-f]{8}$/);
+  for (const f of Object.keys(FROM_FILES)) assert.notEqual(tablesLabel({ ...FROM_FILES, [f]: '0'.repeat(40) }), TABLES, f);
 });
 
 test('a row whose name is outside the table\'s form comes out as other', () => {
