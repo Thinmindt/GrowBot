@@ -106,6 +106,7 @@ class CheckTest(unittest.TestCase):
     def test_a_file_python_cannot_read_does_not_pass(self):
         code, printed = check("def run(context):\n    app = (\n")
         self.assertNotEqual(code, 0, printed)
+        self.assertTrue(printed.startswith("sha256 "), printed)  # the check itself ran and got as far as the file
         self.assertNotIn("passes", printed)
 
     def test_an_operator_that_is_not_listed(self):  # Python gives an operator no line of its own
