@@ -80,12 +80,13 @@ def reasons(tree):
         # Made in one function, a built-in's name or `__builtins__` would pass as the script's own in another.
         if name and (name.startswith("_") or hasattr(builtins, name)):
             refuse(f"`{name}` can't be a script's own name")
-        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node.id not in own | NAMES:
+        if isinstance(node, ast.Name) and node.id not in own | NAMES:
             refuse(f"`{node.id}` isn't on the list")
         if isinstance(node, ast.Import):
             for alias in node.names:
-                if alias.name not in IMPORTS:
-                    refuse(f"`import {alias.name}` isn't on the list")
+                written = alias.name + (f" as {alias.asname}" if alias.asname else "")
+                if written not in IMPORTS:  # `as` would make a name the rules above never see
+                    refuse(f"`import {written}` isn't on the list")
         if isinstance(node, ast.FunctionDef):  # defaults, annotations and decorators run when the `def` does
             plain = ast.arguments(posonlyargs=[], args=[ast.arg(arg=each.arg) for each in node.args.args],
                                   kwonlyargs=[], kw_defaults=[], defaults=[])

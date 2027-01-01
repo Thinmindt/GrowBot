@@ -91,6 +91,22 @@ class CheckTest(unittest.TestCase):
     def test_item_only_on_profiles_and_the_line_is_named(self):
         self.refused(inside_run("app = adsk.core.Application.get()", "app.userInterface.item(0)"),
                      "line 4: `item` only on `profiles`")
+        code, printed = check(inside_run("context = context.profiles.item(0)"))
+        self.assertEqual(code, 0, printed)
+
+    def test_the_rest_of_what_a_script_may_be_made_of(self):
+        code, printed = check(inside_run(
+            "for a, b in zip([1], (2,)):",
+            "    if a > b or not a != b or a not in [b]:",
+            "        abs(-a + b - 1)",
+            "    c = 0 if any(n > 0 for n in [a]) else 1",
+            "return"))
+        self.assertEqual(code, 0, printed)
+
+    def test_a_file_python_cannot_read_does_not_pass(self):
+        code, printed = check("def run(context):\n    app = (\n")
+        self.assertNotEqual(code, 0, printed)
+        self.assertNotIn("passes", printed)
 
     def test_an_operator_that_is_not_listed(self):  # Python gives an operator no line of its own
         self.refused(inside_run("context = 1 % 2"), "`Mod` isn't on the list")
@@ -106,6 +122,9 @@ class CheckTest(unittest.TestCase):
 
     def test_every_module_in_an_import_is_checked(self):
         self.refused("import math, os\n", "`import os` isn't on the list")
+
+    def test_an_import_may_not_rename(self):  # `as` would make a name the other rules never see
+        self.refused("import math as open\n", "`import math as open` isn't on the list")
 
     def test_documents_only_as_documents_add(self):
         self.refused(inside_run("app = adsk.core.Application.get()", "app.documents.addByTwoPoints()"),
