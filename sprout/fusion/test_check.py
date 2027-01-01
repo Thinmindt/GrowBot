@@ -39,6 +39,37 @@ REASONS = {  # each refused sample, by name, and the reason it must be refused f
 }
 
 
+def inside_run(*lines):
+    return "import adsk.core, adsk.fusion, math\ndef run(context):\n" + "".join(f"    {line}\n" for line in lines)
+
+
+CLASS_RULE = "only to read a name from"
+NEW_DESIGN = (
+    "app = adsk.core.Application.get()",
+    "document = app.documents.add(adsk.core.DocumentTypes.FusionDesignDocumentType)",
+    'design = adsk.fusion.Design.cast(document.products.itemByProductType("DesignProductType"))',
+)
+# Fathom's, from the read of 1f26fb8: each set a read-only name through its class and passed. They follow NEW_DESIGN.
+THROUGH_A_CLASS = (
+    ("adsk.fusion.Design.name = adsk.fusion.Design.designType", "design.name = 0"),
+    ("kind = adsk.fusion.Design", "kind.name = kind.designType", "design.name = 0"),
+    ("f = adsk.fusion", "f.Design.name = f.Design.designIntent", "design.name = 1"),
+    ("for adsk.fusion.Design.expression in [adsk.fusion.Design.designType]:", "    design.expression = 0"),
+    ("a, adsk.fusion.Design.name = 1, adsk.fusion.Design.designType", "design.name = 0"),
+    ("def q(kind):", "    kind.name = kind.designType", "q(adsk.fusion.Design)", "design.name = 0"),
+    ("any(app for adsk.fusion.Design.name in [adsk.fusion.Design.designType])", "design.name = 0"),
+    ("for kind in [adsk.fusion.Design]:", "    kind.name = kind.designType", "design.name = 0"),
+)
+# Also Fathom's: a coding line under which the check read other code than the file shows as plain UTF-8.
+UTF_7 = "# coding: utf-7\nimport adsk.core\ndef run(context):\n    ACM = 0\n    b = 1\n    b +ACM-open('x', 'w')\n"
+HIDDEN_BY_CODING_LINE = (
+    UTF_7,
+    "\r" + UTF_7,
+    # In latin-1 the name is two characters and "pen"; in UTF-8 the same bytes are `open`.
+    "# coding: latin-1\n" + inside_run("def a():", "    \u00bapen = 0", "def b():", "    \u00bapen('x', 'w')"),
+)
+
+
 def check(text):
     """The check's command on a script holding `text`: its exit code and what it printed."""
     with tempfile.TemporaryDirectory() as folder:
@@ -47,10 +78,6 @@ def check(text):
         done = subprocess.run([sys.executable, "-B", "-m", "sprout.fusion.check", str(script)],
                               capture_output=True, text=True, cwd=HERE.parents[1])
     return done.returncode, done.stdout
-
-
-def inside_run(*lines):
-    return "import adsk.core, adsk.fusion, math\ndef run(context):\n" + "".join(f"    {line}\n" for line in lines)
 
 
 class CheckTest(unittest.TestCase):
@@ -76,13 +103,15 @@ class CheckTest(unittest.TestCase):
             with self.subTest(sample["name"]):
                 self.refused(sample["text"], REASONS[sample["name"]])
 
-    def test_the_six_names_that_may_only_be_read(self):
-        for name in ("version", "designIntent", "designType", "bRepBodies", "count", "occurrences"):
+    def test_the_five_names_that_may_only_be_read(self):
+        for name in ("version", "designIntent", "designType", "bRepBodies", "count"):
             with self.subTest(name):
                 code, printed = check(inside_run("app = adsk.core.Application.get()", f"print_me = app.{name}"))
                 self.assertEqual(code, 0, printed)
                 self.refused(inside_run("app = adsk.core.Application.get()", f"app.{name} = 0"),
                              f"setting `.{name}` isn't on the list")
+        # The sixth, which the script no longer reads, is off the list altogether.
+        self.refused(inside_run("context.occurrences = 0"), "`.occurrences` isn't on the list")
 
     def test_the_three_names_that_may_be_set(self):
         code, printed = check(inside_run("context.expression = context.name = context.participantBodies = 0"))
@@ -145,6 +174,38 @@ class CheckTest(unittest.TestCase):
         self.refused(inside_run() + '    def a():\n        __builtins__ = 0\n'
                      '    def b():\n        __builtins__.get("exec")("1")\n',
                      "`__builtins__` can't be a script's own name")
+
+    def test_a_read_only_name_cannot_be_set_through_its_class(self):
+        code, printed = check(inside_run(*NEW_DESIGN))
+        self.assertEqual(code, 0, printed)
+        for lines in THROUGH_A_CLASS:
+            with self.subTest(lines):
+                self.refused(inside_run(*NEW_DESIGN, *lines), CLASS_RULE)
+
+    def test_adsk_itself_is_not_kept(self):
+        self.refused(inside_run("f = adsk"), CLASS_RULE)
+
+    def test_a_module_by_a_second_path_is_still_a_module(self):
+        self.refused(inside_run("adsk.fusion.core.Application.name = 0"), CLASS_RULE)
+
+    def test_a_coding_line_cannot_hide_code(self):
+        for text in HIDDEN_BY_CODING_LINE:
+            with self.subTest(text):
+                self.refused(text, "reads differently with its coding line than as plain UTF-8")
+
+    def test_a_byte_order_mark_is_still_plain_utf_8(self):
+        code, printed = check("\ufeff" + inside_run("return"))
+        self.assertEqual(code, 0, printed)
+
+    def test_a_one_side_extrude_passes(self):
+        code, printed = check(inside_run(
+            'extent = adsk.fusion.DistanceExtentDefinition.create(adsk.core.ValueInput.createByString("1 mm"))',
+            "context.setOneSideExtent(extent, adsk.fusion.ExtentDirections.PositiveExtentDirection)",
+            "context.setOneSideExtent(extent, adsk.fusion.ExtentDirections.NegativeExtentDirection)"))
+        self.assertEqual(code, 0, printed)
+
+    def test_the_retired_extrude_name_is_refused(self):
+        self.refused(inside_run("context.setDistanceExtent(False, context)"), "`.setDistanceExtent` isn't on the list")
 
 
 if __name__ == "__main__":

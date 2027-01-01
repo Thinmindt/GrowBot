@@ -43,7 +43,7 @@ ATTRIBUTES = set("""
     FeatureOperations NewBodyFeatureOperation JoinFeatureOperation CutFeatureOperation
     chamferFeatures createInput2 chamferEdgeSets addEqualDistanceChamferEdgeSet ObjectCollection
 
-    bRepBodies count occurrences bodies faces boundingBox minPoint loops isOuter edges
+    bRepBodies count bodies faces boundingBox minPoint loops isOuter edges
     getPhysicalProperties CalculationAccuracy VeryHighCalculationAccuracy volume centerOfMass x y z
     join
 """.split())
@@ -67,6 +67,11 @@ def reasons(tree):
     nodes = list(ast.walk(tree))
     own = {made_name(node) for node in nodes}
     added_to = {id(node.value) for node in nodes if isinstance(node, ast.Attribute) and node.attr == "add"}
+    read_from = {id(node.value) for node in nodes if isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Load)}
+    adsk = {id(node) for node in nodes if isinstance(node, ast.Name) and node.id == "adsk"}
+    # Whatever it follows, so that a second path to a module, such as `adsk.fusion.core`, is one too.
+    modules = {id(node) for node in nodes if isinstance(node, ast.Attribute) and node.attr in ("core", "fusion")}
+    classes = {id(node) for node in nodes if isinstance(node, ast.Attribute) and id(node.value) in modules}
     found = []
     for statement in tree.body:  # these run as soon as Fusion loads the file
         if not (isinstance(statement, ast.Import)
@@ -94,6 +99,9 @@ def reasons(tree):
                                   kwonlyargs=[], kw_defaults=[], defaults=[])
             if node.decorator_list or node.returns or ast.dump(node.args) != ast.dump(plain):
                 refuse(f"`def {node.name}` may have only plain argument names: no defaults, annotations or decorators")
+        # Set on, or kept and then set on, a class could make `name` mean `designType`.
+        if id(node) in adsk | modules | classes and id(node) not in read_from:
+            refuse("`adsk`, its modules and their classes only to read a name from")
         if isinstance(node, ast.Attribute):
             if node.attr not in ATTRIBUTES:
                 refuse(f"`.{node.attr}` isn't on the list")
@@ -113,7 +121,11 @@ def main():
     path = parser.parse_args().script
     source = path.read_bytes()
     print(f"sha256 {hashlib.sha256(source).hexdigest()}  {path}")
-    found = reasons(ast.parse(source))  # a file Python can't parse ends here, with exit code 1
+    tree = ast.parse(source)  # a file Python can't parse ends here, with exit code 1
+    found = reasons(tree)
+    # A coding line can make Python run what looks like a comment, so both readings must be the same code.
+    if ast.dump(ast.parse(source.decode("utf-8-sig"))) != ast.dump(tree):
+        found.append("the file reads differently with its coding line than as plain UTF-8")
     for reason in found:
         print(reason)
     print("refused" if found else "passes")
