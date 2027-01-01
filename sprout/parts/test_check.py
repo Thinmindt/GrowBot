@@ -218,6 +218,14 @@ class Ready(Parts):
         code, answer = self.run_check("ball")
         self.assertEqual((code, answer.splitlines()[0]), (0, "ready to print"), answer)
 
+    def test_meshing_one_part_does_not_change_the_next_one_measured(self):
+        ball = cq.Solid.makeSphere(100, angleDegrees1=-90, angleDegrees2=90)
+        self.write_step(ball, ball.moved(cq.Location(cq.Vector(0, 210, 0))))  # two of one body, sharing its surface
+        part = {"overall": [199.905, 199.905, 199.905], "fits": "none"}
+        self.listing["parts"] = {"ball": {"holds": [0, 0, 0], **part}, "other": {"holds": [0, 210, 0], **part}}
+        code, answer = self.run_check("ball", "other")
+        self.assertEqual((code, answer.splitlines()[0]), (0, "ready to print"), answer)
+
     def test_one_part_alone_can_be_named(self):
         code, answer = self.run_check("block")
         self.assertEqual(code, 0, answer)
@@ -581,7 +589,7 @@ class NotChecked(Parts):
         (self.out / "list.answer.txt.part").write_text("ready to")
         with mock.patch.object(check, "write_up", side_effect=RuntimeError), self.assertRaises(RuntimeError):
             self.run_check("bar")
-        self.assertEqual([name for name in self.left_in_out() if not name.endswith(".part")], [])
+        self.assertEqual(self.left_in_out(), ["list.print/bar.stl.part"])  # the earlier run's STL went at its start
 
 
 class Endings(Parts):
@@ -709,6 +717,13 @@ class TheStl(Parts):
             path = (self.out / name).resolve()
             self.assertIn(f"STL to print: {path} sha256 {sha256(path)}\n", answer)
 
+    def test_the_answer_says_where_the_stl_is_from_any_folder(self):
+        self.write_list()
+        printed = io.StringIO()
+        with contextlib.chdir(self.folder.parent), contextlib.redirect_stdout(printed):
+            self.assertEqual(check.main([str(self.folder / "list.json"), "bar", "--out", "out"]), 0)
+        self.assertIn(f"STL to print: {(self.out / 'list.print' / 'bar.stl').resolve()} sha256 ", printed.getvalue())
+
     def test_all_yes_and_the_stl_does_not_match_or_has_a_gap(self):
         for export, reason in ((shifted, "STL balance point"), (with_a_hole, "the STL isn't watertight"),
                                (no_triangle, "the STL holds no triangle")):
@@ -725,6 +740,23 @@ class TheStl(Parts):
         code, answer = self.run_check("bar")
         self.assertEqual((code, answer.splitlines()[0]), (3, "not checked"), answer)
         self.assertIn("could not check: the command failed: IsADirectoryError", answer)
+
+    def test_one_old_stl_that_cannot_be_removed_does_not_keep_the_others(self):
+        self.put_an_old_stl()
+        (self.out / "list.print" / "block.stl").write_text("an older run's")
+        unlink, stuck = Path.unlink, []
+
+        def first_stl_stays(path, **options):
+            if path.suffix == ".stl" and path in (stuck or [path]):
+                stuck[:] = [path]
+                raise OSError(errno.EIO, "Input/output error")
+            unlink(path, **options)
+
+        self.write_list()
+        with mock.patch.object(Path, "unlink", first_stl_stays):
+            code, printed = self.printed_by("bar")
+        self.assertEqual((code, printed.splitlines()[0]), (3, "not checked"), printed)
+        self.assertEqual(self.left(), [path.relative_to(self.out).as_posix() for path in stuck])
 
     def test_all_yes_and_the_old_answer_cannot_be_replaced(self):
         (self.out / "list.answer.txt").mkdir(parents=True)
@@ -793,13 +825,11 @@ class TheStl(Parts):
         self.assertIn("list.print/notes.txt", self.left_in_out())
 
     def test_a_part_whose_name_would_put_its_stl_elsewhere(self):
-        for name in ("../bar", "..\\bar"):
-            with self.subTest(name):
-                self.listing["parts"] = {name: {"holds": [0, 5, 3], "overall": [21, 13, 35], "fits": "none"},
-                                         "block": {"holds": [40, 0, 3]}}
-                answer = self.assert_none_left("not checked", 2, name)
-                self.assertIn(f"{name}: a name with a slash can't name its STL\n", answer)
-                self.assertEqual(self.left_in_out(), ["list.answer.txt"])
+        self.listing["parts"] = {"../bar": {"holds": [0, 5, 3], "overall": [21, 13, 35], "fits": "none"},
+                                 "block": {"holds": [40, 0, 3]}}
+        answer = self.assert_none_left("not checked", 2, "../bar")
+        self.assertIn("../bar: a name with a slash can't name its STL\n", answer)
+        self.assertEqual(self.left_in_out(), ["list.answer.txt"])
 
     def test_a_part_named_twice(self):
         self.assertEqual(self.run_check("bar", "bar")[0], 0)

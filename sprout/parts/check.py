@@ -70,9 +70,15 @@ def write_up(listing, names, found, failed):
 
 
 def remove_stls(folder):
-    """Every STL in `folder`, finished or not."""
+    """Every STL in `folder`, finished or not. One that can't be removed doesn't keep the others."""
+    failed = None
     for stl in folder.glob("*.stl*"):
-        stl.unlink()
+        try:
+            stl.unlink()
+        except OSError as error:
+            failed = error
+    if failed:
+        raise failed
 
 
 def main(argv=None):

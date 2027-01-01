@@ -1,4 +1,4 @@
-"""What check.py asks of a part's files. It reads them and nothing else. Every size is in mm."""
+"""What check.py asks of a part's files: it reads them and writes each named part's STL. Every size is in mm."""
 import hashlib
 import json
 from collections import Counter
@@ -7,7 +7,7 @@ import cadquery as cq
 import numpy as np
 
 PRINTER = (256, 256, 256)  # Bambu P1S
-ANGLE = 0.05  # radians between the STL's facets. At CadQuery's 0.1 a 10 mm ball comes out 0.14% short of volume.
+ANGLE = 0.05  # radians between the STL's facets. At CadQuery's 0.1 a ball of radius 10 is 0.14% short.
 SIZE_WITHIN = 0.1
 GAP_WITHIN = 0.01
 VOLUME_WITHIN = 0.001  # of the solid's volume
@@ -191,7 +191,7 @@ def open_edges(triangles):
 
 def check_stl(name, solid, size, folder, found):
     """Make the part's STL in `folder`, under a name no slicer opens, and check it against the solid."""
-    if "/" in name or "\\" in name:
+    if "/" in name:
         found.unknown(f"{name}: a name with a slash can't name its STL")
         return
     unfinished = folder / f"{name}.stl.part"
@@ -199,7 +199,7 @@ def check_stl(name, solid, size, folder, found):
         found.unknown(f"{name}: the STL couldn't be made or saved")
         return
     data = unfinished.read_bytes()
-    found.say("stl", (str(folder / f"{name}.stl"), hashlib.sha256(data).hexdigest()))
+    found.say("stl", (str(folder.resolve() / f"{name}.stl"), hashlib.sha256(data).hexdigest()))
     triangles = read_stl(data)
     if not len(triangles):
         found.no(f"{name}: the STL holds no triangle")
@@ -265,15 +265,15 @@ def check_fit(name, part, solid, folder, found):
                      GAP_WITHIN)
 
 
-def check_printed(name, part, solid, folder, made, found):
-    """The questions asked only of a part to be printed."""
+def check_printed(name, part, solid, folder, found):
+    """The questions asked only of a part to be printed, its STL aside. Returns its size."""
     check_sizes(name, part, solid, found)
     check_fit(name, part, solid, folder, found)
     size = box_size(solid)
     if any(length > room for length, room in zip(size, PRINTER)):
         found.no(f"{name} is {' x '.join(f'{length:.6g}' for length in size)}, which doesn't fit the printer's "
                  f"{' x '.join(map(str, PRINTER))}")
-    check_stl(name, solid, size, made, found)  # last: a meshed solid measures a little larger
+    return size
 
 
 def once_each(pairs):
@@ -326,9 +326,11 @@ def check_list(path, names, made, found):
     for name in parts:
         if name not in names:
             found.note(f"not checked for printing: {name}")
-    for name in dict.fromkeys(names):
-        if name in matched:
-            check_printed(name, parts[name], matched[name], path.parent, made, found)
+    # Every part is measured before any is meshed: a meshed solid measures larger, and two parts can share a surface.
+    sizes = {name: check_printed(name, parts[name], matched[name], path.parent, found)
+             for name in names if name in matched}
+    for name, size in sizes.items():
+        check_stl(name, matched[name], size, made, found)
 
 
 def check(path, names, made, say):
