@@ -742,11 +742,11 @@ class TheStl(Parts):
             return replace(path, target)
 
         self.write_list()
-        for broken in (mock.patch.object(Path, "write_text", stops_halfway),
-                       mock.patch.object(Path, "replace", second_stl_stays),
-                       mock.patch.object(Path, "replace", answer_stays)):
+        for label, method, stand_in in (("the answer's write", "write_text", stops_halfway),
+                                        ("the second STL's rename", "replace", second_stl_stays),
+                                        ("the answer's rename", "replace", answer_stays)):
             self.put_an_old_stl()
-            with self.subTest(broken), broken:
+            with self.subTest(label), mock.patch.object(Path, method, stand_in):
                 code, printed = self.printed_by("bar", "block")
                 self.assertEqual((code, printed.splitlines()[0]), (3, "not checked"), printed)
                 self.assertNotIn("STL to print", printed)
@@ -781,8 +781,10 @@ class TheStl(Parts):
         for name in [*others, "list.print/block.stl"]:  # the block isn't named this time, so its old STL goes
             (self.out / name).parent.mkdir(exist_ok=True)
             (self.out / name).write_text("someone's")
+        (self.out / "list.print" / "notes.txt").write_text("someone's")
         self.assertEqual(self.run_check("bar")[0], 0)
         self.assertEqual(self.left(), sorted([*others, "list.print/bar.stl"]))
+        self.assertIn("list.print/notes.txt", self.left_in_out())
 
     def test_a_part_whose_name_would_put_its_stl_elsewhere(self):
         for name in ("../bar", "..\\bar"):
