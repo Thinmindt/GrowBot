@@ -98,6 +98,11 @@ def one_turned_over(solid, path):
     return True
 
 
+def no_triangle(solid, path):
+    Path(path).write_bytes(bytes(84))
+    return True
+
+
 def not_saved(solid, path):
     Path(path).write_bytes(b"half")
     return False
@@ -705,7 +710,8 @@ class TheStl(Parts):
             self.assertIn(f"STL to print: {path} sha256 {sha256(path)}\n", answer)
 
     def test_all_yes_and_the_stl_does_not_match_or_has_a_gap(self):
-        for export, reason in ((shifted, "STL balance point"), (with_a_hole, "the STL isn't watertight")):
+        for export, reason in ((shifted, "STL balance point"), (with_a_hole, "the STL isn't watertight"),
+                               (no_triangle, "the STL holds no triangle")):
             with self.subTest(reason), self.making(export):
                 self.assertIn(reason, self.assert_none_left("don't print", 1))
 
