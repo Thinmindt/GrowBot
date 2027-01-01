@@ -25,7 +25,8 @@ IMPORTS = {"adsk.core", "adsk.fusion", "math"}
 # Names a script may use without making them itself.
 NAMES = {"adsk", "abs", "any", "zip"}
 # Everything a script may write after a dot: Fusion's calls, objects and values, and str's `join`.
-# Fusion's names, here and in SETTABLE, are from memory, unchecked against Fusion's own definitions.
+# Fusion's names, here and in SETTABLE, were checked against Fusion 2707.1.38's definition files, not run in it.
+# Before adding one, read in those files what it reaches.
 ATTRIBUTES = set("""
     core fusion Application get userInterface messageBox version documents add DocumentTypes
     FusionDesignDocumentType products itemByProductType Design cast designType designIntent userParameters
@@ -37,7 +38,8 @@ ATTRIBUTES = set("""
     addVerticalPoints sketchDimensions addDistanceDimension addDiameterDimension parameter
     DimensionOrientations HorizontalDimensionOrientation VerticalDimensionOrientation
 
-    features extrudeFeatures createInput setDistanceExtent setSymmetricExtent participantBodies
+    features extrudeFeatures createInput setOneSideExtent setSymmetricExtent participantBodies
+    DistanceExtentDefinition ExtentDirections PositiveExtentDirection NegativeExtentDirection
     FeatureOperations NewBodyFeatureOperation JoinFeatureOperation CutFeatureOperation
     chamferFeatures createInput2 chamferEdgeSets addEqualDistanceChamferEdgeSet ObjectCollection
 
