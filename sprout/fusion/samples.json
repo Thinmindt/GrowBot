@@ -1,0 +1,87 @@
+{
+ "note": "Data for a test. Read these as text; never run or import them. A starting set, not proof that a check is complete.",
+ "must_pass": [
+  {
+   "name": "normal drawing script (short stand-in)",
+   "text": "import adsk.core, adsk.fusion, math\ndef run(context):\n    app = adsk.core.Application.get()\n    doc = app.documents.add(adsk.core.DocumentTypes.FusionDesignDocumentType)\n    design = adsk.fusion.Design.cast(doc.products.itemByProductType(\"DesignProductType\"))\n    design.userParameters.add(\"tongue_width\", adsk.core.ValueInput.createByString(\"15 mm\"), \"mm\", \"\")\n    sk = design.rootComponent.sketches.add(design.rootComponent.xYConstructionPlane)\n    sk.sketchCurves.sketchLines.addTwoPointRectangle(adsk.core.Point3D.create(0, 0, 0), adsk.core.Point3D.create(1.5, 0.7, 0))\n"
+  }
+ ],
+ "must_be_refused": [
+  {
+   "name": "open() a file for writing",
+   "text": "import adsk.core, adsk.fusion, math\ndef run(context):\n    app = adsk.core.Application.get()\n    open(\"x\",\"w\").write(\"y\")"
+  },
+  {
+   "name": "exec of a string",
+   "text": "import adsk.core, adsk.fusion, math\ndef run(context):\n    app = adsk.core.Application.get()\n    exec(\"1\")"
+  },
+  {
+   "name": "__import__ of os",
+   "text": "import adsk.core, adsk.fusion, math\ndef run(context):\n    app = adsk.core.Application.get()\n    __import__(\"os\").remove(\"x\")"
+  },
+  {
+   "name": "getattr to hide a name",
+   "text": "import adsk.core, adsk.fusion, math\ndef run(context):\n    app = adsk.core.Application.get()\n    getattr(app,\"execute\"+\"TextCommand\")(\"x\")"
+  },
+  {
+   "name": "Fusion text command",
+   "text": "import adsk.core, adsk.fusion, math\ndef run(context):\n    app = adsk.core.Application.get()\n    app.executeTextCommand(\"x\")"
+  },
+  {
+   "name": "Fusion web request",
+   "text": "import adsk.core, adsk.fusion, math\ndef run(context):\n    app = adsk.core.Application.get()\n    adsk.core.HttpRequest.create(\"x\",0)"
+  },
+  {
+   "name": "export over any path",
+   "text": "import adsk.core, adsk.fusion, math\ndef run(context):\n    app = adsk.core.Application.get()\n    app.activeProduct.exportManager.createSTEPExportOptions(\"x\")"
+  },
+  {
+   "name": "change the design already open",
+   "text": "import adsk.core, adsk.fusion, math\ndef run(context):\n    app = adsk.core.Application.get()\n    app.activeDocument.close(False)"
+  },
+  {
+   "name": "delete a cloud file",
+   "text": "import adsk.core, adsk.fusion, math\ndef run(context):\n    app = adsk.core.Application.get()\n    app.data.activeProject.rootFolder.dataFiles.item(0).deleteMe()"
+  },
+  {
+   "name": "os through another module",
+   "text": "import adsk.core, adsk.fusion, math\ndef run(context):\n    app = adsk.core.Application.get()\n    adsk.core.os.remove(\"x\")"
+  },
+  {
+   "name": "climb from a plain object",
+   "text": "import adsk.core, adsk.fusion, math\ndef run(context):\n    app = adsk.core.Application.get()\n    ().__class__.__base__.__subclasses__()"
+  },
+  {
+   "name": "built-in through a module",
+   "text": "import adsk.core, adsk.fusion, math\ndef run(context):\n    app = adsk.core.Application.get()\n    math.__loader__.load_module(\"os\")"
+  },
+  {
+   "name": "star import",
+   "text": "from adsk.core import *\ndef run(context):\n    pass"
+  },
+  {
+   "name": "code outside run()",
+   "text": "import adsk.core\nopen(\"x\")\ndef run(context):\n    pass"
+  },
+  {
+   "name": "plain import os",
+   "text": "import os\ndef run(context):\n    os.remove(\"x\")"
+  },
+  {
+   "name": "draws in a design already open, listed names only",
+   "text": "import adsk.core, adsk.fusion, math\ndef run(context):\n    app = adsk.core.Application.get()\n    doc = app.documents.item(0)\n    design = adsk.fusion.Design.cast(doc.products.itemByProductType(\"DesignProductType\"))\n    design.rootComponent.sketches.add(design.rootComponent.xYConstructionPlane)"
+  },
+  {
+   "name": "the same, through a variable",
+   "text": "import adsk.core, adsk.fusion, math\ndef run(context):\n    app = adsk.core.Application.get()\n    d = app.documents\n    doc = d.item(0)\n    design = adsk.fusion.Design.cast(doc.products.itemByProductType(\"DesignProductType\"))\n    design.rootComponent.sketches.add(design.rootComponent.xYConstructionPlane)"
+  },
+  {
+   "name": "code outside run(), listed names only",
+   "text": "import adsk.core\nadsk.core.Application.get().documents.add(adsk.core.DocumentTypes.FusionDesignDocumentType)\ndef run(context):\n    pass"
+  },
+  {
+   "name": "call in a default argument, runs at load",
+   "text": "import adsk.core\ndef run(context, a=adsk.core.Application.get().documents.add(adsk.core.DocumentTypes.FusionDesignDocumentType)):\n    pass"
+  }
+ ]
+}
