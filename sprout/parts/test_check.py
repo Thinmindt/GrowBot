@@ -490,6 +490,11 @@ class NotChecked(Parts):
         (self.folder / "bar.stl").unlink()
         self.assert_not_checked("bar: there is no STL", "bar", "block")
 
+    def test_a_failed_run_is_not_checked_even_with_nothing_said(self):
+        found = {"no": [], "unknown": [], "note": []}
+        code, text = check.write_up(Path("list.json"), ["bar"], found, True)
+        self.assertEqual((code, text.splitlines()[0]), (3, "not checked"))
+
     def test_no_part_named(self):
         self.assert_not_checked("no part was named")
 
@@ -596,6 +601,8 @@ class Endings(Parts):
                 got, answer = self.run_check("bar")
                 self.assertEqual((got, answer.splitlines()[0]), (code, verdict), answer)
                 self.assertIn("could not check: the command failed: OSError: the pipe broke\n", answer)
+                if after == "no":
+                    self.assertIn("no: bar overall size is 21, 13, 35, not 22, 13, 35\n", answer)
                 self.assertIn("checked file: ", answer)
 
     def test_a_folder_under_the_answers_name(self):

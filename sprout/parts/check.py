@@ -56,7 +56,7 @@ def write_up(listing, names, found, failed):
     noes, unknowns, notes = found["no"], found["unknown"], found["note"]
     if noes:
         verdict, code = "don't print", 1
-    elif unknowns:
+    elif unknowns or failed:
         verdict, code = "not checked", 3 if failed else 2
     else:
         verdict, code = "ready to print", 0

@@ -5,7 +5,8 @@
 Run from the repository's root on Linux (it uses a timer that native Windows lacks), in a Python with CadQuery and
 NumPy. Each `NAME` is a part to be printed. The answer is printed and written to `DIR/LIST.answer.txt`; any answer
 already there is removed when the run starts. It is saved as `LIST.answer.txt.part` and then renamed, so a save that
-fails leaves no new or half-written answer. The check reads the files and writes nothing else. It never runs a model.
+fails leaves no new or half-written answer. A mistyped option stops the command before the old answer is removed,
+so the old answer stays. The check reads the files and writes nothing else. It never runs a model.
 Open only STEP and STL files you or someone you trust made.
 
 | Answer | Exit |
