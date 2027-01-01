@@ -60,7 +60,7 @@ class CheckTest(unittest.TestCase):
         self.assertIn(reason, printed)
         self.assertTrue(printed.endswith("refused\n"), printed)
 
-    def test_the_drawing_script_passes_and_its_sha256_is_printed(self):
+    def test_the_drawing_script_passes(self):
         [sample] = SAMPLES["must_pass"]
         code, printed = check(sample["text"])
         self.assertEqual(code, 0, printed)
