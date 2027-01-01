@@ -1,10 +1,11 @@
 """python -B -m unittest discover sprout/parts, from the repository's root.
 
 The good pair is modeling/check.py's bar and block, written here as an export would be: both in one STEP, the block
-laid socket up, and an STL of each, one text and one binary. Every broken copy is made from it.
+laid socket up. Every broken copy is made from it. The check makes the STLs; a bad one is a stand-in for exportStl.
 """
 import contextlib
 import errno
+import functools
 import hashlib
 import io
 import json
@@ -34,6 +35,7 @@ GAPS = [  # a point on the block, the facing point on the bar in the bar's own c
 ]
 ORIGIN = cq.Vector(0, 0, 0)
 FINDS_NOTHING = {"Solids": [], "Faces": [], "Edges": [], "Vertices": [], "isInside": False}
+EXPORT = cq.Shape.exportStl
 
 
 def bar():
@@ -59,6 +61,53 @@ def dies_without_a_word(*args):
     os._exit(7)
 
 
+def look_making(export, *args):
+    """check.look in a process whose exportStl is `export`, one of the stand-ins below."""
+    with mock.patch.object(cq.Shape, "exportStl", lambda solid, path, **options: export(solid, path)):
+        check.look(*args)
+
+
+def shifted(solid, path):
+    return EXPORT(solid.translate(cq.Vector(0.5, 0, 0)), path)
+
+
+def quarter_turned(solid, path):
+    """The block a quarter turn about its own upright axis: same volume, same balance point."""
+    return EXPORT(solid.rotate(cq.Vector(40, 0, 0), cq.Vector(40, 0, 1), 90), path)
+
+
+def hollowed(side, solid, path):
+    """Two hollows inside the block's walls, level with the balance point, so only the volume differs."""
+    height = solid.Center().z
+    return EXPORT(solid.cut(cube(side, 30.8, 0, height), cube(side, 49.2, 0, height)), path)
+
+
+def with_a_hole(solid, path):
+    EXPORT(solid, path)
+    data = Path(path).read_bytes()
+    count = int.from_bytes(data[80:84], "little") - 1
+    Path(path).write_bytes(data[:80] + count.to_bytes(4, "little") + data[84:-50])
+    return True
+
+
+def one_turned_over(solid, path):
+    EXPORT(solid, path)
+    data = bytearray(Path(path).read_bytes())
+    data[108:120], data[120:132] = data[120:132], data[108:120]  # the first triangle's last two corners
+    Path(path).write_bytes(data)
+    return True
+
+
+def no_triangle(solid, path):
+    Path(path).write_bytes(bytes(84))
+    return True
+
+
+def not_saved(solid, path):
+    Path(path).write_bytes(b"half")
+    return False
+
+
 LAST_LINE = "not looked at: wall thickness, overhangs, strength"
 
 
@@ -82,8 +131,6 @@ class Parts(unittest.TestCase):
     def write_parts(self, bar_solid=None, block_solid=None, others=()):
         bar_solid, block_solid = bar_solid or bar(), block_solid or block()
         self.write_step(bar_solid, block_solid, *others)
-        bar_solid.exportStl(str(self.folder / "bar.stl"), ascii=True)
-        block_solid.exportStl(str(self.folder / "block.stl"), ascii=False)
 
     def write_step(self, *shapes):
         step = self.folder / "parts.step"
@@ -91,25 +138,24 @@ class Parts(unittest.TestCase):
         fits = {"file": "parts.step", "sha256": sha256(step), "holds": [0, 5, 3], **SEATED,
                 "gaps": [{"gap": gap, "faces": [on_block, on_bar]} for gap, on_block, on_bar in GAPS]}
         self.listing = {"step": "parts.step", "parts": {
-            "bar": {"holds": [0, 5, 3], "stl": "bar.stl", "overall": [21, 13, 35],
+            "bar": {"holds": [0, 5, 3], "overall": [21, 13, 35],
                     "slices": [{"z": 5, "size": [21, 13]}, {"z": 27, "size": [15, 7]}],
                     "holes": [{"axis": "y", "center": [0, 0, 10], "diameter": 3}], "fits": "none"},
-            "block": {"holds": [40, 0, 3], "stl": "block.stl", "overall": [21.4, 13.4, 24],
+            "block": {"holds": [40, 0, 3], "overall": [21.4, 13.4, 24],
                       "slices": [{"z": 15, "size": [21.4, 13.4]}], "fits": fits},
         }}
 
     def rod(self, length):
         rod = cq.Solid.makeBox(length, 10, 10, pnt=cq.Vector(-length / 2, -5, 0))
         self.write_step(rod)
-        rod.exportStl(str(self.folder / "rod.stl"))
-        self.listing["parts"] = {"rod": {"holds": [0, 0, 5], "stl": "rod.stl", "overall": [length, 10, 10],
-                                         "fits": "none"}}
+        self.listing["parts"] = {"rod": {"holds": [0, 0, 5], "overall": [length, 10, 10], "fits": "none"}}
 
-    def hollow_block_stl(self, side):
-        """An STL with two hollows inside the walls, level with the balance point, so only the volume differs."""
-        height = block().Center().z
-        hollow = block().cut(cube(side, 30.8, 0, height), cube(side, 49.2, 0, height))
-        hollow.exportStl(str(self.folder / "block.stl"))
+    def left_in_out(self):
+        return sorted(path.relative_to(self.out).as_posix() for path in self.out.rglob("*") if path.is_file())
+
+    def making(self, export):
+        """While this holds, the check's STLs are written by `export`."""
+        return mock.patch.object(check, "look", functools.partial(look_making, export))
 
     def run_check(self, *names, options=()):
         """The exit code and the answer."""
@@ -157,17 +203,30 @@ class Ready(Parts):
         before = {path.name: path.read_bytes() for path in self.folder.iterdir()}
         code, answer = self.run_check("bar", "block")
         self.assertEqual((code, answer.splitlines()[0]), (0, "ready to print"), answer)
-        for name in ("list.json", "parts.step", "bar.stl", "block.stl"):
+        for name in ("list.json", "parts.step"):
             path = (self.folder / name).resolve()
             self.assertIn(f"checked file: {path} sha256 {sha256(path)}\n", answer)
         after = {path.name: path.read_bytes() for path in self.folder.iterdir() if path.name != "list.json"}
         self.assertEqual(after, before)
-        self.assertEqual([path.name for path in self.out.iterdir()], ["list.answer.txt"])
-        self.assertTrue((self.folder / "bar.stl").read_bytes().startswith(b"solid"))
-        self.assertFalse((self.folder / "block.stl").read_bytes().startswith(b"solid"))
+        self.assertEqual(self.left_in_out(), ["list.answer.txt", "list.print/bar.stl", "list.print/block.stl"])
+
+    def test_a_ball_is_ready(self):
+        # Its mesh has empty triangles, a coarse one loses too much volume, and once meshed it measures 200.13.
+        ball = cq.Solid.makeSphere(100, angleDegrees1=-90, angleDegrees2=90)
+        cq.exporters.export(ball, str(self.folder / "parts.step"))
+        self.listing["parts"] = {"ball": {"holds": [0, 0, 0], "overall": [199.905, 199.905, 199.905], "fits": "none"}}
+        code, answer = self.run_check("ball")
+        self.assertEqual((code, answer.splitlines()[0]), (0, "ready to print"), answer)
+
+    def test_meshing_one_part_does_not_change_the_next_one_measured(self):
+        ball = cq.Solid.makeSphere(100, angleDegrees1=-90, angleDegrees2=90)
+        self.write_step(ball, ball.moved(cq.Location(cq.Vector(0, 210, 0))))  # two of one body, sharing its surface
+        part = {"overall": [199.905, 199.905, 199.905], "fits": "none"}
+        self.listing["parts"] = {"ball": {"holds": [0, 0, 0], **part}, "other": {"holds": [0, 210, 0], **part}}
+        code, answer = self.run_check("ball", "other")
+        self.assertEqual((code, answer.splitlines()[0]), (0, "ready to print"), answer)
 
     def test_one_part_alone_can_be_named(self):
-        (self.folder / "bar.stl").unlink()
         code, answer = self.run_check("block")
         self.assertEqual(code, 0, answer)
         self.assertIn("not checked for printing: bar\n", answer)
@@ -185,8 +244,8 @@ class Ready(Parts):
         self.assertEqual(said, ["note"])
 
     def test_a_volume_just_inside_its_limit(self):
-        self.hollow_block_stl(1.36)  # 5.0 mm3 less than 5172.8, under 0.1%
-        code, answer = self.run_check("block")
+        with self.making(functools.partial(hollowed, 1.36)):  # 5.0 mm3 less than 5172.8, under 0.1%
+            code, answer = self.run_check("block")
         self.assertEqual(code, 0, answer)
 
     def test_a_part_just_inside_the_printer(self):
@@ -237,8 +296,8 @@ class DontPrint(Parts):
         self.assertEqual(len(noes), 2, noes)
 
     def test_a_volume_just_outside_its_limit(self):
-        self.hollow_block_stl(1.39)  # 5.4 mm3 less than 5172.8, over 0.1%
-        noes = self.assert_no("block STL volume", "block")
+        with self.making(functools.partial(hollowed, 1.39)):  # 5.4 mm3 less than 5172.8, over 0.1%
+            noes = self.assert_no("block STL volume", "block")
         self.assertEqual(len(noes), 1, noes)
 
     def test_a_part_just_outside_the_printer(self):
@@ -258,24 +317,14 @@ class DontPrint(Parts):
         self.assert_no("there is no hole there", "bar")
 
     def test_one_triangle_facing_the_wrong_way(self):
-        stl = self.folder / "block.stl"
-        data = bytearray(stl.read_bytes())
-        data[108:120], data[120:132] = data[120:132], data[108:120]  # the first triangle's last two corners
-        stl.write_bytes(data)
-        self.assert_no("block: the STL isn't watertight", "block")
-
-    def test_an_stl_with_no_triangle(self):
-        whole = (self.folder / "block.stl").read_bytes()
-        for what, data in (("empty", b""), ("cut short", whole[:200])):
-            with self.subTest(what):
-                (self.folder / "block.stl").write_bytes(data)
-                self.assert_no("block: the STL holds no triangle", "block")
+        with self.making(one_turned_over):
+            self.assert_no("block: the STL isn't watertight", "block")
 
     def test_a_no_wins_over_what_could_not_be_checked(self):
-        self.test_a_hole_in_the_mesh()
-        (self.folder / "bar.stl").unlink()
-        self.assert_no("block: the STL isn't watertight")
-        self.assertIn("could not check: bar: there is no STL", (self.out / "list.answer.txt").read_text())
+        del self.listing["parts"]["bar"]["fits"]
+        with self.making(with_a_hole):
+            self.assert_no("block: the STL isn't watertight")
+        self.assertIn("could not check: bar: there is no 'fits' line", (self.out / "list.answer.txt").read_text())
 
     def test_a_no_found_before_a_crash(self):
         self.listing["parts"]["block"]["overall"] = [21.4, 13.4]
@@ -283,20 +332,17 @@ class DontPrint(Parts):
         self.assert_no("bar overall size is 21, 13, 35, not 22, 13, 35", "bar", "block", crashed=True)
 
     def test_a_no_found_before_the_time_limit(self):
-        self.test_a_hole_in_the_mesh()
+        self.listing["parts"]["block"]["overall"] = [22, 13.4, 24]
         os.mkfifo(self.folder / "endless.step")  # a mating file that never finishes loading
         self.listing["parts"]["block"]["fits"]["file"] = "endless.step"
         code, answer = self.run_check("block", options=("--limit", "8"))
         self.assertEqual((code, answer.splitlines()[0]), (1, "don't print"), answer)
-        self.assertIn("no: block: the STL isn't watertight", answer)
+        self.assertIn("no: block overall size is 21.4, 13.4, 24, not 22, 13.4, 24", answer)
         self.assertIn("still running after 8 s", answer)
 
     def test_a_hole_in_the_mesh(self):
-        stl = self.folder / "block.stl"
-        data = stl.read_bytes()
-        count = int.from_bytes(data[80:84], "little") - 1
-        stl.write_bytes(data[:80] + count.to_bytes(4, "little") + data[84:-50])
-        self.assert_no("block: the STL isn't watertight")
+        with self.making(with_a_hole):
+            self.assert_no("block: the STL isn't watertight")
 
     def test_a_solid_the_list_does_not_name(self):
         self.write_parts(others=[cube(5, 100, 0, 5)])
@@ -358,15 +404,13 @@ class DontPrint(Parts):
         self.assertEqual(len(noes), 1, noes)
 
     def test_an_stl_shifted_from_its_solid(self):
-        block().translate(cq.Vector(0.5, 0, 0)).exportStl(str(self.folder / "block.stl"))
-        noes = self.assert_no("block STL balance point")
+        with self.making(shifted):
+            noes = self.assert_no("block STL balance point", "block")
         self.assertEqual(len(noes), 1, noes)
 
     def test_an_stl_with_another_outer_size(self):
-        # A quarter turn about the block's own upright axis: same volume, same balance point.
-        turned = block().rotate(cq.Vector(40, 0, 0), cq.Vector(40, 0, 1), 90)
-        turned.exportStl(str(self.folder / "block.stl"))
-        noes = self.assert_no("block STL outer size")
+        with self.making(quarter_turned):
+            noes = self.assert_no("block STL outer size", "block")
         self.assertEqual(len(noes), 1, noes)
 
 
@@ -443,10 +487,6 @@ class NotChecked(Parts):
         del self.listing["step"]
         self.assert_not_checked("an STL alone can't be checked", "bar")
 
-    def test_a_part_with_no_stl_entry(self):
-        del self.listing["parts"]["bar"]["stl"]
-        self.assert_not_checked("bar: there is no STL", "bar")
-
     def test_a_step_file_rewritten_while_it_is_read(self):
         mate = self.folder / "mate.step"
         cq.exporters.export(bar(), str(mate))
@@ -462,7 +502,7 @@ class NotChecked(Parts):
             with self.subTest(name), mock.patch.object(cq.importers, "importStep", rewritten):
                 (self.folder / "list.json").write_text(json.dumps(self.listing))
                 said = []
-                measure.check(self.folder / "list.json", [part], lambda *finding: said.append(finding))
+                measure.check(self.folder / "list.json", [part], self.out, lambda *finding: said.append(finding))
                 self.assertIn(("unknown", f"{(self.folder / name).resolve()} changed while it was being read"), said)
 
     def test_no_fits_line(self):
@@ -486,9 +526,10 @@ class NotChecked(Parts):
         (self.folder / "parts.step").unlink()
         self.assert_not_checked("an STL alone can't be checked", "bar")
 
-    def test_a_named_part_with_no_stl(self):
-        (self.folder / "bar.stl").unlink()
-        self.assert_not_checked("bar: there is no STL", "bar", "block")
+    def test_a_failed_run_is_not_checked_even_with_nothing_said(self):
+        found = {"no": [], "unknown": [], "note": [], "stl": []}
+        code, text = check.write_up(Path("list.json"), ["bar"], found, True)
+        self.assertEqual((code, text.splitlines()[0]), (3, "not checked"))
 
     def test_no_part_named(self):
         self.assert_not_checked("no part was named")
@@ -548,7 +589,7 @@ class NotChecked(Parts):
         (self.out / "list.answer.txt.part").write_text("ready to")
         with mock.patch.object(check, "write_up", side_effect=RuntimeError), self.assertRaises(RuntimeError):
             self.run_check("bar")
-        self.assertEqual(list(self.out.iterdir()), [])
+        self.assertEqual(self.left_in_out(), ["list.print/bar.stl.part"])  # the earlier run's STL went at its start
 
 
 class Endings(Parts):
@@ -573,7 +614,7 @@ class Endings(Parts):
                               f"any file at {answer_path} is from an older run\n", printed)
                 self.assertIn(f"checked file: {(self.folder / 'parts.step').resolve()} sha256 ", printed)
                 self.assertEqual(printed.count("size list: "), 1, printed)
-                self.assertEqual(list(self.out.iterdir()), [])
+                self.assertEqual(self.left_in_out(), [])
 
     def test_a_break_in_hearing_the_check(self):
         recv = Connection.recv
@@ -596,6 +637,8 @@ class Endings(Parts):
                 got, answer = self.run_check("bar")
                 self.assertEqual((got, answer.splitlines()[0]), (code, verdict), answer)
                 self.assertIn("could not check: the command failed: OSError: the pipe broke\n", answer)
+                if after == "no":
+                    self.assertIn("no: bar overall size is 21, 13, 35, not 22, 13, 35\n", answer)
                 self.assertIn("checked file: ", answer)
 
     def test_a_folder_under_the_answers_name(self):
@@ -626,8 +669,10 @@ class Endings(Parts):
     def test_what_a_killed_save_left_is_gone_after_the_next_run(self):
         self.out.mkdir()
         (self.out / "list.answer.txt.part").write_text("ready to")
+        (self.out / "list.print").mkdir()
+        (self.out / "list.print" / "foot.stl.part").write_text("half")  # not this run's: it must not become an STL
         self.assertEqual(self.run_check("bar")[0], 0)
-        self.assertEqual([path.name for path in self.out.iterdir()], ["list.answer.txt"])
+        self.assertEqual(self.left_in_out(), ["list.answer.txt", "list.print/bar.stl"])
 
     def test_a_fault_outside_all_that_gets_the_short_answer(self):
         self.write_list()
@@ -645,6 +690,152 @@ class Endings(Parts):
         self.assertEqual((run.returncode, printed), (3, f"not checked: the check crashed\n{LAST_LINE}\n"), error)
 
 
+class TheStl(Parts):
+    """One test for each row: by the other questions and the STL made, the answer and the STL left in the folder."""
+
+    def put_an_old_stl(self):
+        (self.out / "list.print").mkdir(parents=True, exist_ok=True)
+        (self.out / "list.print" / "bar.stl").write_text("an older run's")
+
+    def left(self):
+        return [name for name in self.left_in_out() if ".stl" in name]
+
+    def assert_none_left(self, verdict, code, *names):
+        self.put_an_old_stl()
+        got, answer = self.run_check(*names or ("bar", "block"))
+        self.assertEqual((got, answer.splitlines()[0]), (code, verdict), answer)
+        self.assertNotIn("STL to print", answer)
+        self.assertEqual(self.left(), [], answer)
+        return answer
+
+    def test_all_yes_and_the_stl_matches(self):
+        self.put_an_old_stl()
+        code, answer = self.run_check("bar", "block")
+        self.assertEqual((code, answer.splitlines()[0]), (0, "ready to print"), answer)
+        self.assertEqual(self.left(), ["list.print/bar.stl", "list.print/block.stl"])
+        for name in self.left():
+            path = (self.out / name).resolve()
+            self.assertIn(f"STL to print: {path} sha256 {sha256(path)}\n", answer)
+
+    def test_the_answer_says_where_the_stl_is_from_any_folder(self):
+        self.write_list()
+        printed = io.StringIO()
+        with contextlib.chdir(self.folder.parent), contextlib.redirect_stdout(printed):
+            self.assertEqual(check.main([str(self.folder / "list.json"), "bar", "--out", "out"]), 0)
+        self.assertIn(f"STL to print: {(self.out / 'list.print' / 'bar.stl').resolve()} sha256 ", printed.getvalue())
+
+    def test_all_yes_and_the_stl_does_not_match_or_has_a_gap(self):
+        for export, reason in ((shifted, "STL balance point"), (with_a_hole, "the STL isn't watertight"),
+                               (no_triangle, "the STL holds no triangle")):
+            with self.subTest(reason), self.making(export):
+                self.assertIn(reason, self.assert_none_left("don't print", 1))
+
+    def test_all_yes_and_the_stl_cannot_be_made_or_saved(self):
+        with self.making(not_saved):
+            answer = self.assert_none_left("not checked", 2)
+        self.assertIn("could not check: bar: the STL couldn't be made or saved\n", answer)
+
+    def test_all_yes_and_a_folder_is_where_an_stl_goes(self):
+        (self.out / "list.print" / "bar.stl").mkdir(parents=True)
+        code, answer = self.run_check("bar")
+        self.assertEqual((code, answer.splitlines()[0]), (3, "not checked"), answer)
+        self.assertIn("could not check: the command failed: IsADirectoryError", answer)
+
+    def test_one_old_stl_that_cannot_be_removed_does_not_keep_the_others(self):
+        self.put_an_old_stl()
+        (self.out / "list.print" / "block.stl").write_text("an older run's")
+        unlink, stuck = Path.unlink, []
+
+        def first_stl_stays(path, **options):
+            if path.suffix == ".stl" and path in (stuck or [path]):
+                stuck[:] = [path]
+                raise OSError(errno.EIO, "Input/output error")
+            unlink(path, **options)
+
+        self.write_list()
+        with mock.patch.object(Path, "unlink", first_stl_stays):
+            code, printed = self.printed_by("bar")
+        self.assertEqual((code, printed.splitlines()[0]), (3, "not checked"), printed)
+        self.assertEqual(self.left(), [path.relative_to(self.out).as_posix() for path in stuck])
+
+    def test_all_yes_and_the_old_answer_cannot_be_replaced(self):
+        (self.out / "list.answer.txt").mkdir(parents=True)
+        self.put_an_old_stl()
+        self.write_list()
+        code, printed = self.printed_by("bar")
+        self.assertEqual((code, printed.splitlines()[0]), (3, "not checked"), printed)
+        self.assertEqual(self.left(), [])
+
+    def test_all_yes_and_the_answer_or_an_stl_cannot_be_moved_into_place_or_written(self):
+        replace = Path.replace
+
+        def second_stl_stays(path, target):
+            if path.name == "block.stl.part":
+                raise OSError(errno.EIO, "Input/output error")
+            return replace(path, target)
+
+        def answer_stays(path, target):  # both STLs are in place by then
+            if path.name == "list.answer.txt.part":
+                raise OSError(errno.EIO, "Input/output error")
+            return replace(path, target)
+
+        self.write_list()
+        for label, method, stand_in in (("the answer's write", "write_text", stops_halfway),
+                                        ("the second STL's rename", "replace", second_stl_stays),
+                                        ("the answer's rename", "replace", answer_stays)):
+            self.put_an_old_stl()
+            with self.subTest(label), mock.patch.object(Path, method, stand_in):
+                code, printed = self.printed_by("bar", "block")
+                self.assertEqual((code, printed.splitlines()[0]), (3, "not checked"), printed)
+                self.assertNotIn("STL to print", printed)
+                self.assertEqual(self.left_in_out(), [])
+
+    def test_any_no(self):
+        self.listing["parts"]["bar"]["overall"] = [22, 13, 35]
+        self.assert_none_left("don't print", 1)
+
+    def test_any_no_and_the_stls_cannot_be_removed(self):  # what stays has a name no slicer opens
+        self.listing["parts"]["bar"]["overall"] = [22, 13, 35]
+        cannot = mock.patch.object(check, "remove_stls", side_effect=[None, OSError(errno.EIO, "Input/output error")])
+        with cannot:
+            code, answer = self.run_check("bar")
+        self.assertEqual((code, answer.splitlines()[0]), (1, "don't print"), answer)
+        self.assertEqual(self.left(), ["list.print/bar.stl.part"])
+
+    def test_no_no_and_something_unchecked(self):
+        del self.listing["parts"]["bar"]["fits"]
+        self.assert_none_left("not checked", 2)
+
+    def test_the_list_names_an_stl(self):
+        bar().exportStl(str(self.folder / "bar.stl"))
+        self.listing["parts"]["bar"]["stl"] = "bar.stl"
+        answer = self.assert_none_left("not checked", 2, "bar")
+        self.assertIn("an entry the check doesn't know: 'stl' in a part\n", answer)
+        self.assertNotIn("measured ", answer)
+
+    def test_only_this_lists_stls_are_removed(self):
+        self.out.mkdir()
+        others = ["bar.stl", "list.v2.print/bar.stl"]
+        for name in [*others, "list.print/block.stl"]:  # the block isn't named this time, so its old STL goes
+            (self.out / name).parent.mkdir(exist_ok=True)
+            (self.out / name).write_text("someone's")
+        (self.out / "list.print" / "notes.txt").write_text("someone's")
+        self.assertEqual(self.run_check("bar")[0], 0)
+        self.assertEqual(self.left(), sorted([*others, "list.print/bar.stl"]))
+        self.assertIn("list.print/notes.txt", self.left_in_out())
+
+    def test_a_part_whose_name_would_put_its_stl_elsewhere(self):
+        self.listing["parts"] = {"../bar": {"holds": [0, 5, 3], "overall": [21, 13, 35], "fits": "none"},
+                                 "block": {"holds": [40, 0, 3]}}
+        answer = self.assert_none_left("not checked", 2, "../bar")
+        self.assertIn("../bar: a name with a slash can't name its STL\n", answer)
+        self.assertEqual(self.left_in_out(), ["list.answer.txt"])
+
+    def test_a_part_named_twice(self):
+        self.assertEqual(self.run_check("bar", "bar")[0], 0)
+        self.assertEqual(self.left(), ["list.print/bar.stl"])
+
+
 class Calls(Parts):
     def test_ready_is_never_said_when_a_cadquery_call_does_nothing(self):
         self.assertEqual(self.run_check("bar", "block")[0], 0)
@@ -655,10 +846,11 @@ class Calls(Parts):
             with self.subTest(call=f"{owner.__name__}.{name}"), does_nothing:
                 said = set()
                 try:
-                    measure.check(self.folder / "list.json", ["bar", "block"], lambda kind, _: said.add(kind))
+                    measure.check(self.folder / "list.json", ["bar", "block"], Path(tempfile.mkdtemp(dir=self.folder)),
+                                  lambda kind, _: said.add(kind))
                 except Exception:
                     continue
-                self.assertTrue(said - {"note"})
+                self.assertTrue(said - {"note", "stl"})
 
 
 if __name__ == "__main__":
