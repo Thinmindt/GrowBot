@@ -206,10 +206,10 @@ class Ready(Parts):
         self.assertEqual(self.left_in_out(), ["list.answer.txt", "list.print/bar.stl", "list.print/block.stl"])
 
     def test_a_ball_is_ready(self):
-        # Its mesh has empty triangles, a coarse one loses too much volume, and once meshed it measures 20.012.
-        ball = cq.Solid.makeSphere(10, angleDegrees1=-90, angleDegrees2=90)
+        # Its mesh has empty triangles, a coarse one loses too much volume, and once meshed it measures 200.13.
+        ball = cq.Solid.makeSphere(100, angleDegrees1=-90, angleDegrees2=90)
         cq.exporters.export(ball, str(self.folder / "parts.step"))
-        self.listing["parts"] = {"ball": {"holds": [0, 0, 0], "overall": [19.905, 19.905, 19.905], "fits": "none"}}
+        self.listing["parts"] = {"ball": {"holds": [0, 0, 0], "overall": [199.905, 199.905, 199.905], "fits": "none"}}
         code, answer = self.run_check("ball")
         self.assertEqual((code, answer.splitlines()[0]), (0, "ready to print"), answer)
 
@@ -736,11 +736,17 @@ class TheStl(Parts):
                 raise OSError(errno.EIO, "Input/output error")
             return replace(path, target)
 
+        def answer_stays(path, target):  # both STLs are in place by then
+            if path.name == "list.answer.txt.part":
+                raise OSError(errno.EIO, "Input/output error")
+            return replace(path, target)
+
         self.write_list()
         for broken in (mock.patch.object(Path, "write_text", stops_halfway),
-                       mock.patch.object(Path, "replace", second_stl_stays)):
+                       mock.patch.object(Path, "replace", second_stl_stays),
+                       mock.patch.object(Path, "replace", answer_stays)):
             self.put_an_old_stl()
-            with self.subTest(broken.attribute), broken:
+            with self.subTest(broken), broken:
                 code, printed = self.printed_by("bar", "block")
                 self.assertEqual((code, printed.splitlines()[0]), (3, "not checked"), printed)
                 self.assertNotIn("STL to print", printed)
@@ -749,6 +755,14 @@ class TheStl(Parts):
     def test_any_no(self):
         self.listing["parts"]["bar"]["overall"] = [22, 13, 35]
         self.assert_none_left("don't print", 1)
+
+    def test_any_no_and_the_stls_cannot_be_removed(self):  # what stays has a name no slicer opens
+        self.listing["parts"]["bar"]["overall"] = [22, 13, 35]
+        cannot = mock.patch.object(check, "remove_stls", side_effect=[None, OSError(errno.EIO, "Input/output error")])
+        with cannot:
+            code, answer = self.run_check("bar")
+        self.assertEqual((code, answer.splitlines()[0]), (1, "don't print"), answer)
+        self.assertEqual(self.left(), ["list.print/bar.stl.part"])
 
     def test_no_no_and_something_unchecked(self):
         del self.listing["parts"]["bar"]["fits"]

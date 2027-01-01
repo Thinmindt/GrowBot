@@ -85,7 +85,7 @@ def main(argv=None):
     listing = args.list.resolve()
     answer = args.out / f"{listing.stem}.answer.txt"
     unfinished = answer.with_name(f"{answer.name}.part")  # saved under this name, then renamed
-    made = args.out.resolve() / f"{listing.stem}.print"  # a list's STLs have a folder of their own
+    made = args.out / f"{listing.stem}.print"  # a list's STLs have a folder of their own
     found = {"no": [], "unknown": [], "note": [], "stl": []}
     try:
         args.out.mkdir(parents=True, exist_ok=True)
