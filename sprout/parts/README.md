@@ -6,8 +6,8 @@ Run from the repository's root on Linux (it uses a timer that native Windows lac
 NumPy. Each `NAME` is a part to be printed. The answer is printed and written to `DIR/LIST.answer.txt`; any answer
 already there is removed when the run starts. It is saved as `LIST.answer.txt.part` and then renamed, so a save that
 fails leaves no new or half-written answer. A mistyped option stops the command before the old answer is removed,
-so the old answer stays. The check reads the files and writes nothing else. It never runs a model.
-Open only STEP and STL files you or someone you trust made.
+so the old answer stays. The check reads the list and the files it names, and writes only in `DIR`. It never runs a
+model. Open only STEP files you or someone you trust made.
 
 | Answer | Exit |
 |---|---|
@@ -20,13 +20,20 @@ A `no:` wins over anything that could not be checked, a timeout, a crash or a fa
 before then stays in the answer. It gives up after 300 seconds (`--limit`).
 
 One exception: a fault outside all of the above prints only `not checked: the check crashed` and what was not looked at,
-exit 3, with no reason and no files.
+exit 3, with no reason, no answer and no STL.
+
+## The STL
+
+Export only the STEP. The check makes each named part's STL from the solid it checked, as `DIR/LIST.print/NAME.stl`, and
+the answer gives its path and sha256: print that file. A run first removes the STLs already in `DIR/LIST.print/`, and
+leaves new ones there only on `ready to print`. A run that is stopped can leave a `NAME.stl.part`, or, stopped while it
+saves, an STL with no answer; the next run removes both.
 
 ## What it asks
 
 1. The STEP file holds exactly the solids on the list, and no surface outside them.
-2. Each named part's STL is watertight and matches its solid: volume within 0.1%, outer size and balance point within
-   0.1 mm.
+2. The STL it makes of each named part is watertight and matches its solid: volume within 0.1%, outer size and balance
+   point within 0.1 mm.
 3. Every listed size of a named part is within 0.1 mm.
 4. Each named part fits its mating part: they share no more than 0.01 mm3, and each listed gap is within 0.01 mm.
 5. Each named part fits the printer as laid out, not turned (Bambu P1S, 256 x 256 x 256).
@@ -36,7 +43,7 @@ It does not look at wall thickness, overhangs or strength.
 ## The list
 
 A JSON file, beside the files it names. Sizes are in mm, points in the file's own coordinates. A list with the same
-entry twice is not checked.
+entry twice is not checked, and neither is one that names an `stl`. A named part's name can't hold a slash.
 
 ```json
 {
@@ -44,7 +51,6 @@ entry twice is not checked.
   "parts": {
     "block": {
       "holds": [40, 0, 3],
-      "stl": "block.stl",
       "overall": [21.4, 13.4, 24],
       "slices": [{"z": 15, "size": [21.4, 13.4]}],
       "fits": {
@@ -58,7 +64,6 @@ entry twice is not checked.
     },
     "bar": {
       "holds": [0, 5, 3],
-      "stl": "bar.stl",
       "overall": [21, 13, 35],
       "holes": [{"axis": "y", "center": [0, 0, 10], "diameter": 3}],
       "fits": "none"
