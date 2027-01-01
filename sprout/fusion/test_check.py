@@ -58,12 +58,17 @@ class CheckTest(unittest.TestCase):
         code, printed = check(text)
         self.assertEqual(code, 1, printed)
         self.assertIn(reason, printed)
+        self.assertTrue(printed.endswith("refused\n"), printed)
 
     def test_the_drawing_script_passes_and_its_sha256_is_printed(self):
         [sample] = SAMPLES["must_pass"]
         code, printed = check(sample["text"])
         self.assertEqual(code, 0, printed)
-        self.assertIn(hashlib.sha256(sample["text"].encode("utf-8")).hexdigest(), printed)
+        self.assertTrue(printed.endswith("passes\n"), printed)
+
+    def test_the_sha256_is_of_the_files_bytes(self):  # Windows line endings included
+        text = "import math\r\n"
+        self.assertIn(hashlib.sha256(text.encode("utf-8")).hexdigest(), check(text)[1])
 
     def test_every_harmful_sample_is_refused_for_its_reason(self):
         self.assertEqual({sample["name"] for sample in SAMPLES["must_be_refused"]}, set(REASONS))
@@ -95,6 +100,20 @@ class CheckTest(unittest.TestCase):
         for head in (f"@{call}\ndef run(context):", f"def run(context) -> {call}:", f"def run(context: {call}):"):
             with self.subTest(head):
                 self.refused(f"import adsk.core\n{head}\n    app = context\n", PLAIN_ARGUMENTS)
+
+    def test_only_run_may_be_defined_outside_run(self):
+        self.refused("def running(context):\n    return context\n", OUTSIDE_RUN)
+
+    def test_every_module_in_an_import_is_checked(self):
+        self.refused("import math, os\n", "`import os` isn't on the list")
+
+    def test_documents_only_as_documents_add(self):
+        self.refused(inside_run("app = adsk.core.Application.get()", "app.documents.addByTwoPoints()"),
+                     "`documents` only as `documents.add`")
+
+    def test_the_file_is_read_in_the_encoding_it_declares(self):
+        # In UTF-7 `+AAo-` is a line break, so what looks like the rest of a comment runs.
+        self.refused("# coding: utf-7\n#+AAo-import os\n", "`import os` isn't on the list")
 
     def test_a_script_cannot_make_a_built_in_name_its_own(self):
         # Bound in one function, the name would look like the script's own in another, where it is still Python's.

@@ -25,6 +25,7 @@ IMPORTS = {"adsk.core", "adsk.fusion", "math"}
 # Names a script may use without making them itself.
 NAMES = {"adsk", "abs", "any", "zip"}
 # Everything a script may write after a dot: Fusion's calls, objects and values, and str's `join`.
+# Fusion's names, here and in SETTABLE, are from memory, unchecked against Fusion's own definitions.
 ATTRIBUTES = set("""
     core fusion Application get userInterface messageBox version documents add DocumentTypes
     FusionDesignDocumentType products itemByProductType Design cast designType designIntent userParameters
